@@ -45,6 +45,7 @@ class MainWindow : public QMainWindow {
     Q_OBJECT
 public:
     explicit MainWindow(QWidget* parent = nullptr);
+    bool openFromCommandLine(const QString& path) { return openFile(path); }
 
 private:
     // Aufbau
@@ -177,6 +178,7 @@ private:
     void cmdNew();
     void cmdOpen();
     bool openFile(const QString& path);
+    void openAssembly(const QString& path);
     bool cmdSave();
     bool cmdSaveAs();
     bool writeFile(const QString& path);

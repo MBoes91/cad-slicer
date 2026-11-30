@@ -18,6 +18,7 @@
 #include "core/RibDraft.h"
 #include "core/Fit.h"
 #include "app/DrawingView.h"
+#include "app/AssemblyWindow.h"
 #include "core/Measure.h"
 
 #include <BRepBuilderAPI_MakePolygon.hxx>
@@ -338,7 +339,11 @@ QWidget* MainWindow::buildHomePage()
     auto* bDemo = bigButton(makeIcon(Icon::Revolve), "Beispiel");
     bDemo->setToolTip(QString::fromUtf8("Beispielbauteil öffnen"));
     connect(bDemo, &QToolButton::clicked, this, [this] { if (maybeSave()) loadDemoPart(); });
+    auto* bAsm = bigButton(makeIcon(Icon::Assembly), "Baugruppe");
+    bAsm->setToolTip(QString::fromUtf8("Neue Baugruppe: Bauteile platzieren und mit Abhängigkeiten verbinden"));
+    connect(bAsm, &QToolButton::clicked, this, [this] { openAssembly({}); });
     row->addWidget(bPart);
+    row->addWidget(bAsm);
     row->addWidget(bDemo);
     row->addStretch();
     left->addLayout(row);
@@ -363,7 +368,7 @@ QWidget* MainWindow::buildHomePage()
     m_recentList->setIconSize(QSize(32, 32));
     connect(m_recentList, &QListWidget::itemActivated, this, [this](QListWidgetItem* it) {
         const QString path = it->data(Qt::UserRole).toString();
-        if (maybeSave()) openFile(path);
+        if (path.endsWith(".fwasm", Qt::CaseInsensitive) || maybeSave()) openFile(path);
     });
     right->addWidget(m_recentList, 1);
     auto* hintLabel = new QLabel(QString::fromUtf8("Doppelklick öffnet die Datei."));
@@ -379,7 +384,7 @@ void MainWindow::refreshHomePage()
     const QStringList list = QSettings().value("zuletztGeoeffnet").toStringList();
     for (const QString& path : list) {
         QFileInfo fi(path);
-        auto* it = new QListWidgetItem(makeIcon(Icon::Extrude),
+        auto* it = new QListWidgetItem(makeIcon(fi.suffix().toLower() == "fwasm" ? Icon::Assembly : Icon::Extrude),
             QString("%1\n%2  ·  %3").arg(fi.completeBaseName(), fi.absolutePath(),
                 fi.exists() ? fi.lastModified().toString("dd.MM.yyyy HH:mm") : QString::fromUtf8("nicht gefunden")));
         it->setData(Qt::UserRole, path);
@@ -1818,6 +1823,7 @@ void MainWindow::buildFileMenu()
         return a;
     };
     auto* aNew = add(makeIcon(Icon::NewDoc), "Neu", QKeySequence::New, [this] { cmdNew(); });
+    add(makeIcon(Icon::Assembly), "Neue Baugruppe", {}, [this] { openAssembly({}); });
     auto* aOpen = add(makeIcon(Icon::OpenDoc), QString::fromUtf8("Öffnen …"), QKeySequence::Open, [this] { cmdOpen(); });
     m_recentMenu = menu->addMenu(QString::fromUtf8("Zuletzt verwendet"));
     menu->addSeparator();
@@ -4612,11 +4618,30 @@ void MainWindow::cmdCloseDoc()
 
 void MainWindow::cmdOpen()
 {
-    if (!maybeSave()) return;
-    const QString path = QFileDialog::getOpenFileName(this, QString::fromUtf8("Bauteil öffnen"),
+    const QString path = QFileDialog::getOpenFileName(this, QString::fromUtf8("Öffnen"),
         QSettings().value("letzterOrdner").toString(),
-        QString::fromUtf8("Alle unterstützten (*.fwpart *.step *.stp *.stl);;FormWerk-Bauteil (*.fwpart);;STEP (*.step *.stp);;STL (*.stl)"));
-    if (!path.isEmpty()) openFile(path);
+        QString::fromUtf8("Alle unterstützten (*.fwpart *.fwasm *.step *.stp *.stl);;FormWerk-Bauteil (*.fwpart);;"
+                          "FormWerk-Baugruppe (*.fwasm);;STEP (*.step *.stp);;STL (*.stl)"));
+    if (path.isEmpty()) return;
+    if (!path.endsWith(".fwasm", Qt::CaseInsensitive) && !maybeSave()) return;
+    openFile(path);
+}
+
+void MainWindow::openAssembly(const QString& path)
+{
+    auto* w = new AssemblyWindow(this);
+    w->openPart = [this](const QString& p) {
+        if (!maybeSave()) return;
+        openFile(p);
+        raise();
+        activateWindow();
+    };
+    w->fileSaved = [this](const QString& p) { addRecent(p); };
+    if (!path.isEmpty() && !w->openFile(path)) {
+        w->deleteLater();
+        return;
+    }
+    w->show();
 }
 
 // Liest STEP/STL mit Wartecursor; leerer Koerper bei Fehler (Meldung wurde gezeigt)
@@ -4668,6 +4693,10 @@ void MainWindow::cmdExportStep()
 bool MainWindow::openFile(const QString& path)
 {
     const QString ext = QFileInfo(path).suffix().toLower();
+    if (ext == "fwasm") {
+        openAssembly(path);
+        return true;
+    }
     if (ext == "step" || ext == "stp" || ext == "stl") {
         // Fremdes Modell: neues Bauteil mit dem importierten Koerper
         if (!maybeSave()) return false;
@@ -4743,6 +4772,7 @@ bool MainWindow::writeFile(const QString& path)
     f.write(QByteArray::fromStdString(m_doc.toText(true)));
     m_modified = false;
     updateTitle();
+    for (AssemblyWindow* w : findChildren<AssemblyWindow*>(Qt::FindDirectChildrenOnly)) w->reloadParts();
     addRecent(path);
     statusBar()->showMessage(QString("Gespeichert: %1").arg(path), 4000);
     return true;
@@ -4767,7 +4797,7 @@ void MainWindow::updateRecentMenu()
     const QStringList list = QSettings().value("zuletztGeoeffnet").toStringList();
     for (const QString& path : list) {
         m_recentMenu->addAction(QFileInfo(path).fileName(), this, [this, path] {
-            if (maybeSave()) openFile(path);
+            if (path.endsWith(".fwasm", Qt::CaseInsensitive) || maybeSave()) openFile(path);
         })->setToolTip(path);
     }
     m_recentMenu->setEnabled(!list.isEmpty());

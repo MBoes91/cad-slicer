@@ -1,6 +1,7 @@
 #include "app/MainWindow.h"
 
 #include <QApplication>
+#include <QTimer>
 #include <QHash>
 #include <QStyleFactory>
 #include <QTranslator>
@@ -53,5 +54,8 @@ int main(int argc, char** argv)
 
     MainWindow w;
     w.show();
+    // Datei aus der Befehlszeile (z. B. Doppelklick auf .fwpart oder .fwasm)
+    const QStringList args = QApplication::arguments();
+    if (args.size() > 1) QTimer::singleShot(0, &w, [&w, path = args.at(1)] { w.openFromCommandLine(path); });
     return app.exec();
 }

@@ -1204,6 +1204,49 @@ void paint(Icon kind, QPainter& p)
         p.drawLine(QPointF(25, 43), QPointF(36, 43));
         break;
     }
+    case Icon::Assembly: {
+        // Zwei Bauteile, ineinandergesteckt: Platte mit Bolzen
+        const Iso s{QPointF(32, 30), 1.0};
+        shadow(p, s(13, 13, -8) + QPointF(0, 6), 28, 9);
+        isoBox(p, s, 0, 0, -8, 26, 26, 8, kGrey, 1.4);
+        isoCylinder(p, s(13, 13, 0) + QPointF(0, 1), 6.5, 22, kAmberTone, 1.4);
+        break;
+    }
+    case Icon::PlaceComp: {
+        // Bauteil wird von oben in die Baugruppe gesetzt
+        const Iso s{QPointF(32, 40), 1.0};
+        shadow(p, s(10, 10, -6) + QPointF(0, 4), 24, 8);
+        p.setPen(QPen(kSketch, 1.6, Qt::DashLine));
+        p.setBrush(Qt::NoBrush);
+        p.drawPolygon(isoPlane(s, 0, 0, 20, 20, -6));
+        isoBox(p, Iso{QPointF(32, 16), 1.0}, 0, 0, -10, 20, 20, 10, kAmberTone, 1.4);
+        arrow(p, QPointF(52, 10), QPointF(52, 38), 5.0, kSketch);
+        break;
+    }
+    case Icon::Mate: {
+        // Zwei Bloecke, deren Flaechen aufeinander zu gefuehrt werden
+        isoBox(p, Iso{QPointF(30, 38), 1.0}, 0, 0, -10, 22, 22, 10, kGrey, 1.4);
+        isoBox(p, Iso{QPointF(30, 8), 1.0}, 0, 0, -10, 22, 22, 10, kAmberTone, 1.4);
+        p.setPen(QPen(kSketch, 2.2, Qt::SolidLine, Qt::RoundCap));
+        arrow(p, QPointF(54, 18), QPointF(54, 36), 4.5, kSketch);
+        arrow(p, QPointF(8, 52), QPointF(8, 34), 4.5, kSketch);
+        break;
+    }
+    case Icon::Ground: {
+        // Reissnagel: Bauteil fixiert
+        const Iso s{QPointF(30, 34), 1.0};
+        shadow(p, s(11, 11, -8) + QPointF(0, 5), 24, 8);
+        isoBox(p, s, 0, 0, -8, 22, 22, 8, kGrey, 1.3);
+        p.setPen(QPen(kInk, 2.4, Qt::SolidLine, Qt::RoundCap));
+        p.drawLine(QPointF(38, 30), QPointF(31, 44));
+        p.setPen(QPen(QColor(150, 20, 20), 1.4));
+        p.setBrush(QColor(214, 48, 40));
+        p.drawEllipse(QRectF(34, 12, 16, 16));
+        p.setBrush(QColor(255, 255, 255, 160));
+        p.setPen(Qt::NoPen);
+        p.drawEllipse(QRectF(38, 15, 5, 4));
+        break;
+    }
     case Icon::Drawing: {
         // Zeichnungsblatt mit Schriftfeld und zwei Ansichten
         shadow(p, {32, 58}, 22, 4);

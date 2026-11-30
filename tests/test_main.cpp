@@ -6,6 +6,7 @@
 #include "core/Thread.h"
 #include "core/Fit.h"
 #include "core/Drawing.h"
+#include "core/Assembly.h"
 #include "core/WorkFeatures.h"
 #include "core/SketchOps.h"
 #include "core/SketchText.h"
@@ -39,6 +40,7 @@
 #include <gp_Lin.hxx>
 #include <cmath>
 #include <filesystem>
+#include <fstream>
 #include <cstdio>
 #include <sstream>
 #include <string>
@@ -457,6 +459,198 @@ static void testDrawing()
     CHECK(holeRight);
     CHECK(!iso.empty() && iso.circles.empty());
     CHECK(fw::scaleText(fw::standardScale(300, 120)) == "1:5" && fw::scaleText(fw::standardScale(20, 120)) == "5:1");
+}
+
+static void testAssembly()
+{
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / "fw_baugruppe_test";
+    fs::create_directories(dir);
+    // Platte 40 x 40 x 10 mit Bohrung Ø8 in der Mitte
+    {
+        fw::PartDocument d("Platte");
+        auto sk = std::make_shared<fw::Sketch>("Skizze1", fw::SketchPlane::XY);
+        sk->addRectangle(0, 0, 40, 40);
+        sk->addCircle(20, 20, 4);
+        d.addFeature(sk);
+        d.addFeature(std::make_shared<fw::ExtrudeFeature>("Extrusion1", sk, 10.0));
+        std::ofstream(dir / "platte.fwpart") << d.toText();
+    }
+    // Stift: Bund Ø20 x 3, darauf Bolzen Ø8 x 15
+    {
+        fw::PartDocument d("Stift");
+        auto a = std::make_shared<fw::Sketch>("Skizze1", fw::SketchPlane::XY);
+        a->addCircle(0, 0, 10);
+        d.addFeature(a);
+        d.addFeature(std::make_shared<fw::ExtrudeFeature>("Extrusion1", a, 3.0));
+        auto b = std::make_shared<fw::Sketch>("Skizze2", fw::SketchPlane::XY, 3.0);
+        b->addCircle(0, 0, 4);
+        d.addFeature(b);
+        d.addFeature(std::make_shared<fw::ExtrudeFeature>("Extrusion2", b, 15.0));
+        std::ofstream(dir / "stift.fwpart") << d.toText();
+    }
+    fw::Assembly asmb;
+    fw::Component c1, c2;
+    c1.name = "Platte:1"; c1.file = (dir / "platte.fwpart").u8string(); c1.grounded = true;
+    c2.name = "Stift:1"; c2.file = "stift.fwpart";
+    gp_Trsf away;
+    away.SetTranslation(gp_Vec(80, 10, 5));
+    c2.trsf = away;
+    asmb.components = {c1, c2};
+    asmb.loadAll(dir.u8string());
+    CHECK(!asmb.components[0].shape.IsNull() && !asmb.components[1].shape.IsNull());
+    // Einfuegen: Kreiskante am Bund des Bolzens (z = 3, r = 4) in die obere Bohrungskante (z = 10)
+    fw::AssemblyConstraint ins;
+    ins.name = "Einfügen:1";
+    ins.type = fw::MateType::Insert;
+    ins.a = 0; ins.pa = gp_Pnt(24, 20, 10); ins.edgeA = true;
+    ins.b = 1; ins.pb = gp_Pnt(4, 0, 3); ins.edgeB = true;
+    asmb.constraints.push_back(ins);
+    std::string err;
+    CHECK(asmb.solve(&err));
+    if (!err.empty()) std::printf("Baugruppe: %s\n", err.c_str());
+    {
+        Bnd_Box bb;
+        BRepBndLib::Add(asmb.components[1].placed(), bb);
+        double x0, y0, z0, x1, y1, z1;
+        bb.Get(x0, y0, z0, x1, y1, z1);
+        std::printf("Stift eingefuegt: x %.2f..%.2f  y %.2f..%.2f  z %.2f..%.2f\n", x0, x1, y0, y1, z0, z1);
+        // Bund liegt auf der Platte (z 10..13), Bolzen steckt nach unten in der Bohrung (bis z = -5)
+        CHECK(std::abs(z0 + 5) < 0.05 && std::abs(z1 - 13) < 0.05);
+        CHECK(std::abs((x0 + x1) / 2 - 20) < 0.05 && std::abs((y0 + y1) / 2 - 20) < 0.05);
+    }
+    // Abstand: Bund 2 mm ueber der Platte
+    asmb.constraints[0].offset = 2;
+    CHECK(asmb.solve());
+    {
+        Bnd_Box bb;
+        BRepBndLib::Add(asmb.components[1].placed(), bb);
+        double x0, y0, z0, x1, y1, z1;
+        bb.Get(x0, y0, z0, x1, y1, z1);
+        CHECK(std::abs(z1 - 15) < 0.05);
+    }
+    // Speichern mit relativen Pfaden und wieder laden
+    const std::string text = asmb.toText(dir.u8string());
+    CHECK(text.find("file=platte.fwpart") != std::string::npos);
+    fw::Assembly b2;
+    CHECK(b2.fromText(text));
+    b2.loadAll(dir.u8string());
+    CHECK(b2.components.size() == 2 && b2.constraints.size() == 1 && b2.components[0].grounded);
+    CHECK(!b2.components[1].shape.IsNull() && b2.residual(b2.constraints[0]) < 1e-4);
+    // Passend: Flaechen gegeneinander. Zweite Platte unter die erste (Oberseite an Unterseite)
+    fw::Component c3 = asmb.components[0];
+    c3.name = "Platte:2"; c3.grounded = false;
+    gp_Trsf t3;
+    t3.SetTranslation(gp_Vec(0, 70, 30));
+    c3.trsf = t3;
+    asmb.components.push_back(c3);
+    fw::AssemblyConstraint mate;
+    mate.name = "Passend:1";
+    mate.a = 0; mate.pa = gp_Pnt(5, 5, 0);   // Unterseite Platte 1
+    mate.b = 2; mate.pb = gp_Pnt(5, 5, 10);  // Oberseite Platte 2
+    asmb.constraints.push_back(mate);
+    fw::AssemblyConstraint flush;
+    flush.name = "Fluchtend:1";
+    flush.type = fw::MateType::Flush;
+    flush.a = 0; flush.pa = gp_Pnt(0, 5, 5);  // linke Seite Platte 1
+    flush.b = 2; flush.pb = gp_Pnt(0, 5, 5);  // linke Seite Platte 2
+    asmb.constraints.push_back(flush);
+    CHECK(asmb.solve(&err));
+    {
+        Bnd_Box bb;
+        BRepBndLib::Add(asmb.components[2].placed(), bb);
+        double x0, y0, z0, x1, y1, z1;
+        bb.Get(x0, y0, z0, x1, y1, z1);
+        std::printf("Platte 2: x %.2f..%.2f  y %.2f..%.2f  z %.2f..%.2f\n", x0, x1, y0, y1, z0, z1);
+        CHECK(std::abs(z1 - 0) < 0.05 && std::abs(z0 + 10) < 0.05 && std::abs(x0) < 0.05);
+    }
+    // Flaeche zu Achse passt nicht
+    fw::AssemblyConstraint bad = mate;
+    bad.pb = gp_Pnt(24, 20, 5); // Bohrungswand der Platte 2
+    asmb.constraints.push_back(bad);
+    CHECK(!asmb.solve(&err) && !err.empty());
+    // Zwei Bohrungen: Einfuegen + Achse fluchtend legt auch die Drehung fest
+    {
+        fw::PartDocument d("Lochplatte");
+        auto sk = std::make_shared<fw::Sketch>("Skizze1", fw::SketchPlane::XY);
+        sk->addRectangle(0, 0, 80, 40);
+        sk->addCircle(20, 20, 4);
+        sk->addCircle(60, 20, 4);
+        d.addFeature(sk);
+        d.addFeature(std::make_shared<fw::ExtrudeFeature>("Extrusion1", sk, 10.0));
+        std::ofstream(dir / "lochplatte.fwpart") << d.toText();
+    }
+    fw::Assembly two;
+    fw::Component la, lb;
+    la.name = "Lochplatte:1"; la.file = "lochplatte.fwpart"; la.grounded = true;
+    lb.name = "Lochplatte:2"; lb.file = "lochplatte.fwpart";
+    gp_Trsf rz, mv;
+    rz.SetRotation(gp_Ax1(gp_Pnt(0, 0, 0), gp_Dir(0, 0, 1)), 0.5);
+    mv.SetTranslation(gp_Vec(30, 90, 25));
+    lb.trsf = mv.Multiplied(rz);
+    two.components = {la, lb};
+    two.loadAll(dir.u8string());
+    fw::AssemblyConstraint i1;
+    i1.name = "Einfügen:1"; i1.type = fw::MateType::Insert;
+    i1.a = 0; i1.pa = gp_Pnt(24, 20, 10); i1.edgeA = true;   // obere Kante Bohrung 1
+    i1.b = 1; i1.pb = gp_Pnt(24, 20, 0); i1.edgeB = true;    // untere Kante Bohrung 1
+    fw::AssemblyConstraint ax;
+    ax.name = "Passend:1";
+    ax.a = 0; ax.pa = gp_Pnt(64, 20, 5);   // Wand Bohrung 2
+    ax.b = 1; ax.pb = gp_Pnt(64, 20, 5);
+    two.constraints = {i1, ax};
+    CHECK(two.solve(&err));
+    if (!err.empty()) std::printf("Zwei Bohrungen: %s\n", err.c_str());
+    {
+        Bnd_Box bb;
+        BRepBndLib::Add(two.components[1].placed(), bb);
+        double x0, y0, z0, x1, y1, z1;
+        bb.Get(x0, y0, z0, x1, y1, z1);
+        std::printf("Lochplatte 2: x %.2f..%.2f  y %.2f..%.2f  z %.2f..%.2f\n", x0, x1, y0, y1, z0, z1);
+        CHECK(std::abs(x0) < 0.05 && std::abs(x1 - 80) < 0.05 && std::abs(y0) < 0.05 && std::abs(y1 - 40) < 0.05);
+        CHECK(std::abs(z0 - 10) < 0.05 && std::abs(z1 - 20) < 0.05);
+    }
+    // Genau um 180 Grad verdreht (Sattelpunkt): muss trotzdem gefunden werden
+    {
+        fw::Assembly t180 = two;
+        gp_Trsf r180;
+        r180.SetRotation(gp_Ax1(gp_Pnt(20, 20, 0), gp_Dir(0, 0, 1)), M_PI);
+        gp_Trsf up;
+        up.SetTranslation(gp_Vec(0, 0, 10));
+        t180.components[1].trsf = up.Multiplied(r180);
+        CHECK(t180.solve(&err));
+        Bnd_Box bb;
+        BRepBndLib::Add(t180.components[1].placed(), bb);
+        double x0, y0, z0, x1, y1, z1;
+        bb.Get(x0, y0, z0, x1, y1, z1);
+        std::printf("180 Grad: x %.2f..%.2f  y %.2f..%.2f  z %.2f..%.2f\n", x0, x1, y0, y1, z0, z1);
+        CHECK(std::abs(x0) < 0.05 && std::abs(x1 - 80) < 0.05 && std::abs(z0 - 10) < 0.05);
+    }
+    // Kette: dritte Platte haengt an der zweiten; bewegt wird die dritte, nicht die zweite
+    fw::Component lc = two.components[1];
+    lc.name = "Lochplatte:3";
+    lc.trsf = mv;
+    two.components.push_back(lc);
+    fw::AssemblyConstraint i2 = i1;
+    i2.name = "Einfügen:2"; i2.a = 2; i2.pa = gp_Pnt(24, 20, 0); i2.b = 1; i2.pb = gp_Pnt(24, 20, 10);
+    i2.edgeA = i2.edgeB = true;
+    two.constraints.push_back(i2);
+    std::swap(two.constraints[2].pa, two.constraints[2].pb);
+    two.constraints[2].a = 1; two.constraints[2].b = 2;
+    CHECK(two.solve(&err));
+    {
+        Bnd_Box bb;
+        BRepBndLib::Add(two.components[1].placed(), bb);
+        double x0, y0, z0, x1, y1, z1;
+        bb.Get(x0, y0, z0, x1, y1, z1);
+        CHECK(std::abs(z0 - 10) < 0.05 && std::abs(x0) < 0.05);
+        Bnd_Box bc;
+        BRepBndLib::Add(two.components[2].placed(), bc);
+        bc.Get(x0, y0, z0, x1, y1, z1);
+        CHECK(std::abs(z0 - 20) < 0.05 && std::abs(z1 - 30) < 0.05);
+    }
+    std::error_code ec;
+    fs::remove_all(dir, ec);
 }
 
 static void testRevolve()
@@ -2183,6 +2377,7 @@ int main()
     testFits();
     testVariants();
     testDrawing();
+    testAssembly();
     testPlacement();
     testSplit();
     testBranchedProfile();

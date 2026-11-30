@@ -47,6 +47,7 @@ add_library(formwerk_core STATIC
   src/core/ModifyFeatures.cpp
   src/core/Fit.cpp
   src/core/Drawing.cpp
+  src/core/Assembly.cpp
   src/core/Thread.cpp
   src/core/WorkFeatures.cpp
   src/core/SketchOps.cpp
@@ -94,6 +95,7 @@ if(FORMWERK_BUILD_APP)
     src/app/CheckPreview.cpp
     src/app/PrinterLink.cpp
     src/app/DrawingView.cpp
+    src/app/AssemblyWindow.cpp
     src/app/SketchCanvas.cpp
     src/app/PropertyPanel.cpp
     src/app/MarkingMenu.cpp)
