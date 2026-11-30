@@ -1146,6 +1146,24 @@ void paint(Icon kind, QPainter& p)
         dot(p, {32, 60}, 3.2);
         break;
     }
+    case Icon::Properties: {
+        // Koerper auf einer Waage (Masse und Volumen)
+        const Iso s{QPointF(32, 26), 1.25};
+        shadow(p, {32, 58}, 24, 5);
+        // Waage: Platte und Fuss
+        p.setPen(QPen(kInk, kPen, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        QLinearGradient g(QPointF(0, 40), QPointF(0, 58));
+        g.setColorAt(0, QColor(250, 252, 255));
+        g.setColorAt(1, QColor(170, 182, 198));
+        p.setBrush(g);
+        p.drawRoundedRect(QRectF(8, 44, 48, 13), 3, 3);
+        p.setBrush(QColor(40, 52, 70));
+        p.drawRoundedRect(QRectF(20, 47, 24, 7), 1.5, 1.5);
+        p.setPen(QPen(QColor(120, 230, 140), 1.6));
+        p.drawLine(QPointF(24, 50.5), QPointF(40, 50.5));
+        isoBox(p, s, -9, -9, 0, 18, 18, 15);
+        break;
+    }
     case Icon::Rib: {
         // Winkel aus Boden und Wand, dreieckige Rippe (bernstein) in der Ecke
         const Iso s{QPointF(26, 30), 1.0};

@@ -352,6 +352,7 @@ const char* modifierRoleName(PrintModifier::Role r)
 void PartDocument::clear(std::string name)
 {
     m_name = std::move(name);
+    m_material = "PLA";
     m_features.clear();
     m_modifiers.clear();
     m_split = SplitPlan{};
@@ -369,6 +370,7 @@ std::string PartDocument::toText(bool embedImports) const
     o.imbue(std::locale::classic());
     o << std::setprecision(12);
     o << "# FormWerk-Bauteil\nformat = 1\npart = " << safeName(m_name) << '\n';
+    if (m_material != "PLA") o << "material = " << esc(m_material) << '\n';
     for (const auto& f : m_features) {
         const int sup = f->isSuppressed() ? 1 : 0;
         if (auto s = std::dynamic_pointer_cast<Sketch>(f)) {
@@ -440,6 +442,7 @@ std::string PartDocument::toText(bool embedImports) const
 bool PartDocument::fromText(const std::string& text, std::string* error)
 {
     std::string name = "Bauteil1";
+    std::string material = "PLA";
     std::vector<FeaturePtr> features;
     std::map<std::string, SketchPtr> sketchesByName;
     std::map<std::string, FeaturePtr> featuresByName;
@@ -467,6 +470,8 @@ bool PartDocument::fromText(const std::string& text, std::string* error)
                 if (num(val) > 1) throw std::invalid_argument("Datei stammt aus einer neueren Version");
             } else if (key == "part") {
                 name = val;
+            } else if (key == "material") {
+                material = unesc(val);
             } else if (key == "uparam") {
                 const auto a = attrs(parts);
                 UserParameter u;
@@ -819,6 +824,7 @@ bool PartDocument::fromText(const std::string& text, std::string* error)
         return false;
     }
     clear(name);
+    m_material = material;
     m_features = std::move(features);
     m_modifiers = std::move(modifiers);
     m_split = splitPlan;

@@ -261,6 +261,14 @@ private:
     std::vector<Handle(AIS_Shape)> m_sketchAis;
     Handle(AIS_Shape) m_bedAis;
     bool m_placeMode = false;
+    // Messen (Pruefen › Messen)
+    bool m_measureMode = false;
+    std::vector<TopoDS_Shape> m_measurePicks;
+    Handle(AIS_Shape) m_measureSelAis, m_measureLineAis;
+    QLabel* m_measureResult = nullptr;
+    void cmdMeasureTool();
+    void endMeasure();
+    void updateMeasure();
     bool m_layFlatPick = false;
     std::map<int, fw::PrintPlacement> m_placeBackup;
     fw::PrintPlacement m_dragStartPlacement;

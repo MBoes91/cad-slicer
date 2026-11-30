@@ -51,6 +51,7 @@ add_library(formwerk_core STATIC
   src/core/Emboss.cpp
   src/core/SweepLoft.cpp
   src/core/RibDraft.cpp
+  src/core/Measure.cpp
   src/core/ImportFeature.cpp
   src/core/Split.cpp
   src/core/PrintPlacement.cpp)

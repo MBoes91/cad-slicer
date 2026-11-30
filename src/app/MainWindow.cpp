@@ -13,6 +13,7 @@
 #include "core/Emboss.h"
 #include "core/SweepLoft.h"
 #include "core/RibDraft.h"
+#include "core/Measure.h"
 
 #include <BRepBuilderAPI_MakePolygon.hxx>
 #include <BRepBuilderAPI_MakeEdge.hxx>
@@ -74,6 +75,9 @@
 #include <QStackedWidget>
 #include <QSettings>
 #include <QCheckBox>
+#include <QDialogButtonBox>
+#include <QFormLayout>
+#include <QDoubleSpinBox>
 #include <QSpinBox>
 #include <QInputDialog>
 #include <BRepExtrema_DistShapeShape.hxx>
@@ -551,23 +555,206 @@ void MainWindow::cmdMeasure()
         QMessageBox::information(this, "Physikalische Eigenschaften", QString::fromUtf8("Das Bauteil hat noch keinen Körper."));
         return;
     }
-    GProp_GProps vol, surf;
-    BRepGProp::VolumeProperties(body, vol);
-    BRepGProp::SurfaceProperties(body, surf);
-    Bnd_Box box;
-    BRepBndLib::Add(body, box);
-    double x0, y0, z0, x1, y1, z1;
-    box.Get(x0, y0, z0, x1, y1, z1);
-    const gp_Pnt c = vol.CentreOfMass();
-    const double v = vol.Mass();                       // mm³
-    const double grams = v / 1000.0 * m_profile.filamentDensity; // massiv gedruckt
-    QMessageBox::information(this, "Physikalische Eigenschaften",
-        QString::fromUtf8("Volumen: %1 mm³\nOberfläche: %2 mm²\nMasse (massiv, %3 g/cm³): %4 g\n"
-                          "Schwerpunkt: X %5 · Y %6 · Z %7 mm\nAbmessungen: %8 × %9 × %10 mm")
-            .arg(v, 0, 'f', 1).arg(surf.Mass(), 0, 'f', 1)
-            .arg(m_profile.filamentDensity, 0, 'f', 2).arg(grams, 0, 'f', 1)
-            .arg(c.X(), 0, 'f', 2).arg(c.Y(), 0, 'f', 2).arg(c.Z(), 0, 'f', 2)
-            .arg(x1 - x0, 0, 'f', 2).arg(y1 - y0, 0, 'f', 2).arg(z1 - z0, 0, 'f', 2));
+    QDialog dlg(this);
+    dlg.setWindowTitle(QString::fromUtf8("Physikalische Eigenschaften – %1").arg(QString::fromStdString(m_doc.name())));
+    auto* form = new QFormLayout(&dlg);
+    auto* material = new QComboBox;
+    for (const auto& m : fw::materials())
+        material->addItem(QString::fromUtf8("%1 (%2 g/cm³)").arg(QString::fromStdString(m.name), QString::fromStdString(fw::formatNumber(m.density, 2))),
+                          QString::fromStdString(m.name));
+    material->setCurrentIndex(std::max(0, material->findData(QString::fromStdString(m_doc.material()))));
+    form->addRow("Werkstoff", material);
+    auto* price = new QDoubleSpinBox;
+    price->setRange(0, 1000);
+    price->setDecimals(2);
+    price->setSuffix(QString::fromUtf8(" €/kg"));
+    price->setValue(m_profile.filamentCostPerKg);
+    form->addRow("Filamentpreis", price);
+    auto label = [&](const QString& name) {
+        auto* l = new QLabel;
+        l->setTextInteractionFlags(Qt::TextSelectableByMouse);
+        form->addRow(name, l);
+        return l;
+    };
+    QLabel* vol = label("Volumen");
+    QLabel* area = label(QString::fromUtf8("Oberfläche"));
+    QLabel* mass = label("Masse (massiv)");
+    QLabel* fil = label("Filament (massiv)");
+    QLabel* printed = label(QString::fromUtf8("Gedruckt (letztes Slicen)"));
+    QLabel* cog = label("Schwerpunkt");
+    QLabel* size = label("Abmessungen");
+    auto* hint = new QLabel(QString::fromUtf8("„Massiv“ heißt 100 % Füllung. Der echte Druck ist mit Wänden und Infill meist deutlich leichter – "
+                                              "nach dem Slicen steht der genaue Wert in der Zeile „Gedruckt“."));
+    hint->setWordWrap(true);
+    hint->setStyleSheet("color: gray");
+    form->addRow(hint);
+    auto* bb = new QDialogButtonBox(QDialogButtonBox::Close);
+    QObject::connect(bb, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+    form->addRow(bb);
+
+    auto refresh = [&] {
+        const std::string mat = material->currentData().toString().toStdString();
+        const auto mp = fw::massProperties(body, fw::materialDensity(mat));
+        auto n = [](double v, int d) { return QString::fromStdString(fw::formatNumber(v, d)); };
+        vol->setText(QString::fromUtf8("%1 mm³  (%2 cm³)").arg(n(mp.volume, 1), n(mp.volume / 1000, 2)));
+        area->setText(QString::fromUtf8("%1 mm²").arg(n(mp.area, 1)));
+        mass->setText(QString::fromUtf8("%1 g  ·  %2 €").arg(n(mp.mass, 1), n(mp.mass / 1000 * price->value(), 2)));
+        fil->setText(QString::fromUtf8("%1 m (1,75 mm)").arg(n(mp.filamentLength, 2)));
+        if (m_slice.filamentGrams > 0)
+            printed->setText(QString::fromUtf8("%1 g  ·  %2 m  ·  %3 €").arg(n(m_slice.filamentGrams, 1), n(m_slice.filamentMm / 1000, 2),
+                                                                          n(m_slice.filamentCost, 2)));
+        else
+            printed->setText(QString::fromUtf8("– (noch nicht gesliced)"));
+        cog->setText(QString::fromUtf8("X %1 · Y %2 · Z %3 mm").arg(n(mp.center.X(), 2), n(mp.center.Y(), 2), n(mp.center.Z(), 2)));
+        size->setText(QString::fromUtf8("%1 × %2 × %3 mm").arg(n(mp.size[0], 2), n(mp.size[1], 2), n(mp.size[2], 2)));
+    };
+    refresh();
+    QObject::connect(material, &QComboBox::currentIndexChanged, &dlg, refresh);
+    QObject::connect(price, &QDoubleSpinBox::valueChanged, &dlg, refresh);
+    dlg.exec();
+    const std::string mat = material->currentData().toString().toStdString();
+    if (mat != m_doc.material()) {
+        m_doc.setMaterial(mat);
+        recordChange();
+    }
+}
+
+// --- Messen ---------------------------------------------------------------------------------
+
+void MainWindow::cmdMeasureTool()
+{
+    if (m_editFeature || m_pickingPlane || m_placeMode || m_measureMode) return;
+    if (m_doc.body().IsNull()) {
+        QMessageBox::information(this, "Messen", QString::fromUtf8("Das Bauteil hat noch keinen Körper."));
+        return;
+    }
+    if (m_printPreview) setPrintPreview(false);
+    m_measureMode = true;
+    m_measurePicks.clear();
+    for (QAction* a : m_modelActions) a->setEnabled(false);
+    m_browser->setEnabled(false);
+    m_panel->begin(makeIcon(Icon::Measure), "Messen");
+    auto* sec = m_panel->addSection("Ergebnis");
+    m_measureResult = new QLabel;
+    m_measureResult->setTextFormat(Qt::RichText);
+    m_measureResult->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    sec->addRow(m_measureResult);
+    auto* clear = new QPushButton("Neu beginnen");
+    sec->addRow(clear);
+    connect(clear, &QPushButton::clicked, m_panel, [this] { m_measurePicks.clear(); updateMeasure(); });
+    m_panel->setMessage(QString::fromUtf8("Fläche, Kante oder Eckpunkt anklicken. Mit einer zweiten Auswahl erscheinen Abstand und Winkel, "
+                                          "ein dritter Klick beginnt neu. Esc beendet."), false);
+    m_panel->finish();
+    m_panelDock->show();
+    m_panelDock->raise();
+    m_panelCancel->setEnabled(true);
+    m_panelOk->setEnabled(true);
+
+    const auto& ctx = m_view->context();
+    if (!ctx.IsNull() && !m_bodyAis.IsNull()) {
+        ctx->Deactivate(m_bodyAis);
+        ctx->Activate(m_bodyAis, AIS_Shape::SelectionMode(TopAbs_VERTEX));
+        ctx->Activate(m_bodyAis, AIS_Shape::SelectionMode(TopAbs_EDGE));
+        ctx->Activate(m_bodyAis, AIS_Shape::SelectionMode(TopAbs_FACE));
+    }
+    m_view->setDragHandler({
+        [this](const Handle(AIS_InteractiveObject)& o) {
+            const auto& c = m_view->context();
+            if (m_bodyAis.IsNull() || o != m_bodyAis || !c->HasDetectedShape()) return false;
+            if (m_measurePicks.size() >= 2) m_measurePicks.clear();
+            m_measurePicks.push_back(c->DetectedShape());
+            updateMeasure();
+            return true;
+        },
+        [](const QPointF&, const QPointF&) {},
+        [] {},
+    });
+    updateMeasure();
+}
+
+void MainWindow::updateMeasure()
+{
+    const auto& ctx = m_view->context();
+    if (!ctx.IsNull()) {
+        if (!m_measureSelAis.IsNull()) ctx->Remove(m_measureSelAis, false);
+        if (!m_measureLineAis.IsNull()) ctx->Remove(m_measureLineAis, false);
+    }
+    m_measureSelAis.Nullify();
+    m_measureLineAis.Nullify();
+    QString html;
+    auto table = [](const fw::MeasureLines& lines) {
+        QString t = "<table cellspacing=3>";
+        for (const auto& [k, v] : lines)
+            t += QString("<tr><td style='color:#5a6270'>%1</td><td><b>%2</b></td></tr>").arg(QString::fromStdString(k), QString::fromStdString(v));
+        return t + "</table>";
+    };
+    if (m_measurePicks.empty()) {
+        html = QString::fromUtf8("<i>Noch nichts gewählt.</i>");
+    } else {
+        if (m_measurePicks.size() == 1) {
+            html += QString("<p style='margin:4px 0'><b>%1</b></p>").arg(QString::fromStdString(fw::shapeLabel(m_measurePicks[0])));
+            html += table(fw::measureOne(m_measurePicks[0]));
+        } else {
+            // Zwei Auswahlen: je eine Zeile mit dem wichtigsten Wert, darunter Abstand und Winkel
+            for (size_t i = 0; i < m_measurePicks.size(); ++i) {
+                const auto one = fw::measureOne(m_measurePicks[i]);
+                html += QString("<p style='margin:2px 0'>%1. %2 · %3</p>").arg(i + 1)
+                            .arg(QString::fromStdString(fw::shapeLabel(m_measurePicks[i])),
+                                 one.empty() ? QString() : QString::fromStdString(one.front().second));
+            }
+        }
+        if (m_measurePicks.size() == 2) {
+            gp_Pnt p1, p2;
+            const auto two = fw::measureTwo(m_measurePicks[0], m_measurePicks[1], &p1, &p2);
+            html += QString::fromUtf8("<p style='margin:6px 0 2px 0'><b>Zwischen 1 und 2</b></p>") + table(two);
+            if (!ctx.IsNull() && p1.Distance(p2) > 1e-6) {
+                m_measureLineAis = new AIS_Shape(BRepBuilderAPI_MakeEdge(p1, p2).Edge());
+                m_measureLineAis->SetColor(Quantity_Color(0.95, 0.55, 0.05, Quantity_TOC_sRGB));
+                m_measureLineAis->SetWidth(3.0);
+                m_measureLineAis->SetZLayer(Graphic3d_ZLayerId_Topmost);
+                ctx->Display(m_measureLineAis, AIS_WireFrame, -1, false);
+            }
+        }
+        if (!ctx.IsNull()) {
+            TopoDS_Compound comp;
+            BRep_Builder b;
+            b.MakeCompound(comp);
+            for (const auto& s : m_measurePicks) b.Add(comp, s);
+            m_measureSelAis = new AIS_Shape(comp);
+            m_measureSelAis->SetColor(Quantity_Color(0.10, 0.45, 0.95, Quantity_TOC_sRGB));
+            m_measureSelAis->SetWidth(4.0);
+            m_measureSelAis->SetTransparency(0.45);
+            m_measureSelAis->SetZLayer(Graphic3d_ZLayerId_Topmost);
+            ctx->Display(m_measureSelAis, AIS_Shaded, -1, false);
+        }
+    }
+    if (m_measureResult) {
+        m_measureResult->setText(html);
+        // Platz fuer das Ergebnis: Eigenschaftsfenster an den Inhalt anpassen
+        m_measureResult->setMinimumHeight(m_measureResult->sizeHint().height() + 24);
+        m_panel->finish();
+        QTimer::singleShot(0, this, [this] {
+            if (m_measureMode) resizeDocks({m_panelDock}, {m_panel->sizeHint().height() + 30}, Qt::Vertical);
+        });
+    }
+    if (!ctx.IsNull()) ctx->UpdateCurrentViewer();
+}
+
+void MainWindow::endMeasure()
+{
+    if (!m_measureMode) return;
+    m_measureMode = false;
+    m_measurePicks.clear();
+    updateMeasure();
+    m_measureResult = nullptr;
+    m_view->clearDragHandler();
+    m_panelDock->hide();
+    m_panelCancel->setEnabled(false);
+    m_panelOk->setEnabled(false);
+    for (QAction* a : m_modelActions) a->setEnabled(true);
+    m_browser->setEnabled(true);
+    displayModel();
+    m_view->context()->UpdateCurrentViewer();
 }
 
 void MainWindow::buildRibbon()
@@ -637,7 +824,10 @@ void MainWindow::buildRibbon()
     aPrintEnv->setToolTip(QString::fromUtf8("3D-Druck-Umgebung: Druckeinstellungen, Modifikatoren, Slicen, G-Code"));
 
     // --- Prüfen / Verwalten
-    auto* aMeasure = act("Physikalische\nEigenschaften", Icon::Measure, {}, [this] { cmdMeasure(); });
+    auto* aMeasure = act("Physikalische\nEigenschaften", Icon::Properties, {}, [this] { cmdMeasure(); });
+    aMeasure->setToolTip(QString::fromUtf8("Volumen, Masse je nach Werkstoff, Filamentbedarf, Schwerpunkt und Abmessungen"));
+    auto* aMeasureTool = act("Messen", Icon::Measure, QKeySequence("M"), [this] { cmdMeasureTool(); });
+    aMeasureTool->setToolTip(QString::fromUtf8("Messen (M): Fläche, Kante oder Punkt anklicken – mit zweiter Auswahl Abstand und Winkel"));
     auto* aUpdate = act("Neu\nerstellen", Icon::Update, QKeySequence("Ctrl+Shift+Q"), [this] { rebuild(); });
     auto* aParams = act("Parameter", Icon::Measure, {}, [this] { cmdParameters(); });
     aParams->setIcon(makeIcon(Icon::Params));
@@ -691,9 +881,9 @@ void MainWindow::buildRibbon()
     aBlock->setIcon(modifierIcon(QColor(210, 70, 60)));
 
     m_modelActions = {aZone, aEnforce, aBlock, aSketch, aExtrude, aRevolve, aHole, aSlice, m_previewAction, aSave,
-                      aSettings, aEvent, aPrintEnv, aMeasure, aUpdate, aExitPrint, aParams,
+                      aSettings, aEvent, aPrintEnv, aMeasure, aMeasureTool, aUpdate, aExitPrint, aParams,
                       aFillet, aChamfer, aShell, aThread, aEmboss, aSweep, aLoft, aRib, aDraft, aRectPat, aCircPat, aMirror, aWorkPlane, aWorkAxis};
-    m_docActions = {aSketch, aExtrude, aRevolve, aHole, aFillet, aChamfer, aShell, aThread, aEmboss, aSweep, aLoft, aRib, aDraft, aRectPat, aCircPat, aMirror, aWorkPlane, aWorkAxis, aPrintEnv, aMeasure, aUpdate, aHome, aFit, aPrev, aPan, aZoom, aOrbit,
+    m_docActions = {aSketch, aExtrude, aRevolve, aHole, aFillet, aChamfer, aShell, aThread, aEmboss, aSweep, aLoft, aRib, aDraft, aRectPat, aCircPat, aMirror, aWorkPlane, aWorkAxis, aPrintEnv, aMeasure, aMeasureTool, aUpdate, aHome, aFit, aPrev, aPan, aZoom, aOrbit,
                     aTop, aFront, aRight, aSlice, aSave, aEvent, aZone, aEnforce, aBlock, m_previewAction};
 
     // --- Skizze (kontextuelles Register, nur im Skizzenmodus sichtbar)
@@ -905,7 +1095,7 @@ void MainWindow::buildRibbon()
                                      makePanel("Arbeitselemente", {aWorkPlane, aWorkAxis}),
                                      makePanel("Muster", {aRectPat, aCircPat, aMirror})});
     m_ribbon->addTab(m_modelTabPage, "3D-Modell");
-    m_ribbon->addTab(makeRibbonPage({makePanel("Messen", {aMeasure})}), QString::fromUtf8("Prüfen"));
+    m_ribbon->addTab(makeRibbonPage({makePanel("Messen", {aMeasureTool}), makePanel("Eigenschaften", {aMeasure})}), QString::fromUtf8("Prüfen"));
     auto* aImportRibbon = act("Importieren", Icon::OpenDoc, {}, [this] { cmdImport(); });
     aImportRibbon->setToolTip(QString::fromUtf8("STEP- oder STL-Datei als Körper einfügen"));
     m_modelActions.push_back(aImportRibbon);
@@ -2972,6 +3162,7 @@ void MainWindow::dragArrow(const QPointF& start, const QPointF& now)
 void MainWindow::endFeatureEdit(bool accept)
 {
     if (m_placeMode) { endPlacement(accept); return; }
+    if (m_measureMode) { endMeasure(); return; }
     if (!m_editFeature) return;
     if (accept)
         if (auto* ve = qobject_cast<ValueEdit*>(QApplication::focusWidget())) ve->commit();

@@ -10,6 +10,7 @@
 #include "core/Emboss.h"
 #include "core/SweepLoft.h"
 #include "core/RibDraft.h"
+#include "core/Measure.h"
 #include <BRepPrimAPI_MakeCylinder.hxx>
 #include <BRepAlgoAPI_Fuse.hxx>
 #include <BRepAlgoAPI_Cut.hxx>
@@ -21,6 +22,7 @@
 #include "slicer/Slicer.h"
 
 #include <BRepGProp.hxx>
+#include <BRepAdaptor_Curve.hxx>
 #include <TopExp_Explorer.hxx>
 #include <TopoDS.hxx>
 #include <GProp_GProps.hxx>
@@ -1074,6 +1076,50 @@ static void testRibDraft()
     }
 }
 
+static void testMeasure()
+{
+    // Quader 30 x 20 x 10 mit Bohrung d = 8 (Mitte 15, 10)
+    TopoDS_Shape box = BRepPrimAPI_MakeBox(30, 20, 10).Shape();
+    box = BRepAlgoAPI_Cut(box, BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(15, 10, -1), gp::DZ()), 4, 12).Shape()).Shape();
+    auto find = [](const fw::MeasureLines& l, const std::string& k) {
+        for (const auto& [a, b] : l) if (a == k) return b;
+        return std::string();
+    };
+    TopoDS_Shape top, bottom, side, cyl, circleEdge;
+    for (TopExp_Explorer ex(box, TopAbs_FACE); ex.More(); ex.Next()) {
+        GProp_GProps g;
+        BRepGProp::SurfaceProperties(ex.Current(), g);
+        const gp_Pnt c = g.CentreOfMass();
+        if (std::abs(c.Z() - 10) < 1e-6) top = ex.Current();
+        if (std::abs(c.Z()) < 1e-6) bottom = ex.Current();
+        if (std::abs(c.X() - 30) < 1e-6) side = ex.Current();
+        if (std::abs(c.X() - 15) < 1e-3 && std::abs(c.Y() - 10) < 1e-3 && std::abs(c.Z() - 5) < 1e-3) cyl = ex.Current();
+    }
+    for (TopExp_Explorer ex(top, TopAbs_EDGE); ex.More(); ex.Next())
+        if (BRepAdaptor_Curve(TopoDS::Edge(ex.Current())).GetType() == GeomAbs_Circle) circleEdge = ex.Current();
+    CHECK(!top.IsNull() && !bottom.IsNull() && !side.IsNull() && !cyl.IsNull() && !circleEdge.IsNull());
+    CHECK(fw::shapeLabel(cyl) == "Fläche (Zylinder)");
+    CHECK(find(fw::measureOne(top), "Flächeninhalt") == fw::formatNumber(600 - M_PI * 16, 3) + " mm²");
+    CHECK(find(fw::measureOne(cyl), "Durchmesser") == "8,000 mm");
+    CHECK(find(fw::measureOne(circleEdge), "Radius") == "4,000 mm");
+    CHECK(find(fw::measureTwo(top, bottom), "Abstand") == "10,000 mm");
+    CHECK(find(fw::measureTwo(top, bottom), "Winkel") == "0,00 °");
+    CHECK(find(fw::measureTwo(top, side), "Winkel") == "90,00 °");
+    CHECK(find(fw::measureTwo(side, cyl), "Abstand") == "11,000 mm");
+    const auto mp = fw::massProperties(box, fw::materialDensity("PETG"));
+    CHECK(std::abs(mp.volume - (6000 - M_PI * 16 * 10)) < 1e-3);
+    CHECK(std::abs(mp.mass - mp.volume / 1000 * 1.27) < 1e-6);
+    CHECK(std::abs(mp.size[0] - 30) < 1e-3 && std::abs(mp.size[2] - 10) < 1e-3);
+
+    // Werkstoff wird im Bauteil gespeichert
+    fw::PartDocument doc;
+    doc.setMaterial("PETG");
+    fw::PartDocument copy;
+    CHECK(copy.fromText(doc.toText()));
+    CHECK(copy.material() == "PETG");
+    CHECK(copy.toText() == doc.toText());
+}
+
 static void testWorkFeatures()
 {
     using fw::GeomRef;
@@ -1310,6 +1356,7 @@ int main()
     testEmboss();
     testSweepLoft();
     testRibDraft();
+    testMeasure();
     testWorkFeatures();
     testThread();
     testPlacement();

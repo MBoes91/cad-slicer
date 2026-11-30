@@ -105,6 +105,9 @@ public:
     bool fromText(const std::string& text, std::string* error = nullptr);
     void clear(std::string name = "Bauteil1");
     void setName(std::string name) { m_name = std::move(name); }
+    // Werkstoff fuer Masse und Eigenschaften (Name aus materials(), Standard PLA)
+    const std::string& material() const { return m_material; }
+    void setMaterial(std::string m) { m_material = std::move(m); }
 
 private:
     struct Slot {
@@ -118,6 +121,7 @@ private:
     bool updateParameters(std::string& error);
 
     std::string m_name;
+    std::string m_material = "PLA";
     std::vector<UserParameter> m_userParams;
     std::vector<FeaturePtr> m_features;
     std::vector<PrintModifier> m_modifiers;

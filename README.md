@@ -62,6 +62,7 @@ Technik: C++17, Qt 6 (Oberfläche), OpenCascade (CAD-Kernel), Clipper (2D-Polygo
 - Text und Prägen: Skizzentext (T) mit Schrift, Versalhöhe, Drehung, fett/kursiv und Ausrichtung; „Prägen“ setzt ihn erhaben auf, graviert ihn vertieft oder beides ab der Skizzenebene (Richtung automatisch). Text innerhalb einer Kontur wird beim Extrudieren ausgespart (Schablone)
 - Sweeping (Profil entlang eines Pfades aus einer zweiten Skizze, Ausrichtung „Pfad folgen“ oder „parallel“) und Erhebung (Übergang durch mehrere Querschnitte, glatt oder gerade, auch als geschlossener Ring)
 - Rippe (offene Skizzenlinie mit Dicke bis zum Körper, parallel oder senkrecht zur Skizzenebene) und Flächenverjüngung (Seitenflächen um einen Winkel gegen die Zugrichtung neigen, feste Ebene wählbar)
+- Messen (Prüfen › Messen, M): Fläche, Kante oder Punkt anklicken; die zweite Auswahl zeigt Abstand, dX/dY/dZ und Winkel. Physikalische Eigenschaften mit Werkstoff (wird im Bauteil gespeichert), Volumen, Oberfläche, Masse, Schwerpunkt, Filamentbedarf und Kosten
 - Skizze: Erstellungsarten wie in Inventor (Rechteck zwei/drei Punkte und vom Mittelpunkt, Kreis tangential, Bogen drei Punkte/tangential, Polygon ein-/umschrieben), Bemaßung hängt an der Maus, Profilbereiche bei verzweigten Skizzen anklickbar
 - Brim, Gitter- oder Linien-Füllung, Z-Naht hinten, eigene Temperaturen für die erste Schicht
 - Schätzung von Druckzeit, Filamentlänge, Gewicht und Kosten
