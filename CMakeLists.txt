@@ -73,6 +73,7 @@ if(FORMWERK_BUILD_APP)
   add_executable(formwerk WIN32
     src/app/main.cpp
     src/app/MainWindow.cpp
+    src/app/Icons.cpp
     src/app/OcctView.cpp
     src/app/Dialogs.cpp
     src/app/ToolpathPreview.cpp

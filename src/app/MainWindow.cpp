@@ -1,4 +1,5 @@
 #include "app/MainWindow.h"
+#include "app/Icons.h"
 
 #include "app/Dialogs.h"
 #include "app/OcctView.h"
@@ -83,374 +84,6 @@
 #include <QVBoxLayout>
 
 namespace {
-
-// Einfache, selbst gezeichnete Symbole (keine fremden Grafiken).
-enum class Icon { Line, Arc, Dim, Finish, Cancel, Construction, Select, Pause, Sketch, Extrude, Revolve, Hole, Export, Home, Fit, Top, Front, Right, Slice, Save, Settings, Preview, Rect, Circle,
-                  Pan, Zoom, Orbit, PrevView, NewDoc, OpenDoc, Disk, Measure, Update, PrintEnv, Shaded, Edges, Wire, Persp, EndOfPart, Close,
-                  Fillet, Chamfer, RectPattern, CircPattern, Mirror, Point, Shell, Polygon, Slot, SketchFillet,
-                  Rect3, RectCenter, Rect3Center, CircleTangent, Arc3, ArcTangent, PolygonOut, Split, SaveAll, Place, LayFlat };
-
-QIcon makeIcon(Icon kind)
-{
-    QPixmap pm(64, 64);
-    pm.fill(Qt::transparent);
-    QPainter p(&pm);
-    p.setRenderHint(QPainter::Antialiasing);
-    const QColor blue(40, 110, 200), dark(50, 60, 75), orange(235, 140, 30), green(40, 160, 90);
-    p.setPen(QPen(dark, 3));
-    switch (kind) {
-    case Icon::Sketch:
-        p.setPen(QPen(blue, 3, Qt::DashLine));
-        p.drawRect(10, 18, 44, 30);
-        p.setPen(QPen(orange, 5, Qt::SolidLine, Qt::RoundCap));
-        p.drawLine(38, 44, 56, 10);
-        break;
-    case Icon::Extrude: {
-        p.setBrush(QColor(150, 185, 230));
-        QPolygon front({{10, 30}, {40, 30}, {40, 56}, {10, 56}});
-        QPolygon top({{10, 30}, {24, 16}, {54, 16}, {40, 30}});
-        QPolygon side({{40, 30}, {54, 16}, {54, 42}, {40, 56}});
-        p.drawPolygon(front); p.drawPolygon(top); p.drawPolygon(side);
-        p.setPen(QPen(orange, 4)); p.drawLine(32, 12, 32, 2);
-        break;
-    }
-    case Icon::Revolve:
-        p.setBrush(QColor(150, 185, 230));
-        p.drawEllipse(12, 34, 40, 16);
-        p.drawRect(12, 18, 40, 24);
-        p.drawEllipse(12, 10, 40, 16);
-        p.setPen(QPen(orange, 3, Qt::DashLine)); p.drawLine(32, 2, 32, 62);
-        break;
-    case Icon::Hole:
-        p.setBrush(QColor(150, 185, 230)); p.drawRect(8, 14, 48, 40);
-        p.setBrush(Qt::white); p.drawEllipse(22, 24, 20, 20);
-        break;
-    case Icon::Export:
-        p.setBrush(QColor(150, 185, 230));
-        p.drawPolygon(QPolygon({{8, 50}, {32, 10}, {56, 50}}));
-        p.setPen(QPen(green, 5, Qt::SolidLine, Qt::RoundCap)); p.drawLine(46, 30, 46, 58); p.drawLine(38, 50, 46, 58); p.drawLine(54, 50, 46, 58);
-        break;
-    case Icon::Home:
-        p.setBrush(QColor(150, 185, 230));
-        p.drawPolygon(QPolygon({{8, 32}, {32, 10}, {56, 32}})); p.drawRect(16, 32, 32, 24);
-        break;
-    case Icon::Fit:
-        p.drawRect(8, 8, 48, 48); p.setBrush(QColor(150, 185, 230)); p.drawRect(20, 20, 24, 24);
-        break;
-    case Icon::Top: case Icon::Front: case Icon::Right:
-        p.setBrush(QColor(220, 225, 232)); p.drawRect(10, 10, 44, 44);
-        p.setPen(dark); p.setFont(QFont("Sans", 22, QFont::Bold));
-        p.drawText(QRect(10, 10, 44, 44), Qt::AlignCenter, kind == Icon::Top ? "O" : kind == Icon::Front ? "V" : "R");
-        break;
-    case Icon::Slice:
-        p.setBrush(QColor(150, 185, 230));
-        for (int i = 0; i < 5; ++i) p.drawRect(12, 12 + i * 9, 40, 6);
-        p.setPen(QPen(orange, 4)); p.drawLine(4, 58, 60, 4);
-        break;
-    case Icon::Save:
-        p.setBrush(QColor(150, 185, 230)); p.drawRect(10, 8, 44, 48);
-        p.setBrush(Qt::white); p.drawRect(18, 8, 28, 16); p.drawRect(18, 34, 28, 22);
-        p.setFont(QFont("Sans", 9, QFont::Bold)); p.drawText(QRect(18, 34, 28, 22), Qt::AlignCenter, "G");
-        break;
-    case Icon::Settings:
-        p.setBrush(QColor(150, 185, 230));
-        for (int i = 0; i < 8; ++i) { p.save(); p.translate(32, 32); p.rotate(i * 45); p.drawRect(-5, -28, 10, 12); p.restore(); }
-        p.drawEllipse(12, 12, 40, 40); p.setBrush(Qt::white); p.drawEllipse(24, 24, 16, 16);
-        break;
-    case Icon::Preview:
-        for (int i = 0; i < 6; ++i) { p.setPen(QPen(i % 2 ? green : QColor(220, 60, 50), 4)); p.drawLine(10, 14 + i * 8, 54, 14 + i * 8); }
-        break;
-    case Icon::Line:
-        p.setPen(QPen(blue, 4, Qt::SolidLine, Qt::RoundCap)); p.drawLine(10, 50, 54, 14);
-        p.setPen(Qt::NoPen); p.setBrush(dark); p.drawRect(6, 46, 8, 8); p.drawRect(50, 10, 8, 8);
-        break;
-    case Icon::Arc:
-        p.setPen(QPen(blue, 4)); p.drawArc(QRect(10, 14, 44, 44), 0, 180 * 16);
-        break;
-    case Icon::Dim:
-        p.setPen(QPen(green, 2)); p.drawLine(8, 40, 56, 40); p.drawLine(8, 30, 8, 50); p.drawLine(56, 30, 56, 50);
-        p.setFont(QFont("Sans", 16, QFont::Bold)); p.drawText(QRect(8, 6, 48, 30), Qt::AlignCenter, "25");
-        break;
-    case Icon::Finish:
-        p.setPen(QPen(green, 7, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
-        p.drawPolyline(QPolygon({{12, 34}, {26, 48}, {52, 16}}));
-        break;
-    case Icon::Cancel:
-        p.setPen(QPen(QColor(210, 60, 50), 7, Qt::SolidLine, Qt::RoundCap));
-        p.drawLine(16, 16, 48, 48); p.drawLine(48, 16, 16, 48);
-        break;
-    case Icon::Construction:
-        p.setPen(QPen(orange, 4, Qt::DashLine)); p.drawLine(8, 52, 56, 12);
-        break;
-    case Icon::Select:
-        p.setBrush(Qt::white);
-        p.drawPolygon(QPolygon({{18, 8}, {18, 52}, {29, 41}, {37, 58}, {44, 55}, {36, 38}, {50, 38}}));
-        break;
-    case Icon::Pause:
-        p.setBrush(QColor(150, 185, 230));
-        for (int i = 0; i < 4; ++i) p.drawRect(8, 34 + i * 7, 48, 5);
-        p.setPen(Qt::NoPen); p.setBrush(orange);
-        p.drawRect(20, 6, 9, 22); p.drawRect(35, 6, 9, 22);
-        break;
-    case Icon::Rect:
-        p.setPen(QPen(blue, 4)); p.drawRect(10, 16, 44, 32);
-        break;
-    case Icon::Circle:
-        p.setPen(QPen(blue, 4)); p.drawEllipse(12, 12, 40, 40);
-        break;
-    case Icon::Pan: {
-        p.setPen(QPen(dark, 4, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
-        p.drawLine(32, 6, 32, 58); p.drawLine(6, 32, 58, 32);
-        p.setBrush(dark);
-        p.drawPolygon(QPolygon({{32, 4}, {24, 14}, {40, 14}}));
-        p.drawPolygon(QPolygon({{32, 60}, {24, 50}, {40, 50}}));
-        p.drawPolygon(QPolygon({{4, 32}, {14, 24}, {14, 40}}));
-        p.drawPolygon(QPolygon({{60, 32}, {50, 24}, {50, 40}}));
-        break;
-    }
-    case Icon::Zoom:
-        p.setPen(QPen(dark, 5)); p.setBrush(QColor(200, 220, 245)); p.drawEllipse(8, 8, 34, 34);
-        p.setPen(QPen(dark, 8, Qt::SolidLine, Qt::RoundCap)); p.drawLine(40, 40, 56, 56);
-        break;
-    case Icon::Orbit:
-        p.setPen(QPen(blue, 4)); p.drawArc(QRect(6, 18, 52, 28), 30 * 16, 300 * 16);
-        p.setPen(Qt::NoPen); p.setBrush(blue); p.drawPolygon(QPolygon({{50, 14}, {58, 26}, {44, 26}}));
-        p.setBrush(QColor(150, 185, 230)); p.setPen(QPen(dark, 2)); p.drawEllipse(24, 24, 16, 16);
-        break;
-    case Icon::PrevView:
-        p.setPen(QPen(dark, 3)); p.setBrush(QColor(220, 225, 232)); p.drawRect(18, 18, 38, 30);
-        p.setPen(QPen(blue, 5, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
-        p.drawLine(6, 30, 26, 30); p.drawPolyline(QPolygon({{14, 22}, {6, 30}, {14, 38}}));
-        break;
-    case Icon::NewDoc:
-        p.setBrush(Qt::white);
-        p.drawPolygon(QPolygon({{14, 6}, {40, 6}, {52, 18}, {52, 58}, {14, 58}}));
-        p.drawPolyline(QPolygon({{40, 6}, {40, 18}, {52, 18}}));
-        break;
-    case Icon::OpenDoc:
-        p.setBrush(QColor(240, 200, 90));
-        p.drawPolygon(QPolygon({{6, 14}, {24, 14}, {28, 20}, {54, 20}, {54, 52}, {6, 52}}));
-        p.setBrush(QColor(250, 220, 120));
-        p.drawPolygon(QPolygon({{6, 52}, {16, 28}, {60, 28}, {54, 52}}));
-        break;
-    case Icon::Disk:
-        p.setBrush(QColor(70, 110, 170)); p.drawRect(8, 8, 48, 48);
-        p.setBrush(Qt::white); p.drawRect(18, 8, 28, 18); p.drawRect(16, 36, 32, 20);
-        break;
-    case Icon::Measure:
-        p.setBrush(QColor(245, 215, 110)); p.drawRect(6, 22, 52, 20);
-        for (int i = 0; i < 6; ++i) p.drawLine(12 + i * 8, 22, 12 + i * 8, i % 2 ? 30 : 34);
-        break;
-    case Icon::Update:
-        p.setPen(QPen(green, 5)); p.drawArc(QRect(10, 10, 44, 44), 60 * 16, 280 * 16);
-        p.setPen(Qt::NoPen); p.setBrush(green); p.drawPolygon(QPolygon({{40, 4}, {52, 14}, {36, 18}}));
-        break;
-    case Icon::PrintEnv:
-        p.setBrush(QColor(220, 225, 232)); p.drawRect(8, 8, 48, 48);
-        p.setBrush(dark); p.drawRect(22, 14, 20, 10); p.drawPolygon(QPolygon({{28, 24}, {36, 24}, {32, 32}}));
-        p.setPen(Qt::NoPen); p.setBrush(orange);
-        for (int i = 0; i < 3; ++i) p.drawRect(16, 50 - i * 6, 32, 4);
-        break;
-    case Icon::Shaded:
-    case Icon::Edges:
-    case Icon::Wire: {
-        QPolygon front({{10, 30}, {40, 30}, {40, 56}, {10, 56}});
-        QPolygon top({{10, 30}, {24, 16}, {54, 16}, {40, 30}});
-        QPolygon side({{40, 30}, {54, 16}, {54, 42}, {40, 56}});
-        if (kind == Icon::Wire) { p.setBrush(Qt::NoBrush); p.setPen(QPen(dark, 2)); }
-        else if (kind == Icon::Shaded) { p.setPen(Qt::NoPen); }
-        if (kind != Icon::Wire) p.setBrush(QColor(150, 185, 230));
-        p.drawPolygon(front);
-        if (kind != Icon::Wire) p.setBrush(QColor(185, 210, 240));
-        p.drawPolygon(top);
-        if (kind != Icon::Wire) p.setBrush(QColor(110, 150, 205));
-        p.drawPolygon(side);
-        break;
-    }
-    case Icon::Persp:
-        p.setBrush(QColor(150, 185, 230));
-        p.drawPolygon(QPolygon({{8, 12}, {56, 22}, {56, 42}, {8, 52}}));
-        break;
-    case Icon::EndOfPart:
-        p.setPen(Qt::NoPen); p.setBrush(QColor(200, 50, 40));
-        p.drawRoundedRect(QRect(8, 22, 48, 20), 4, 4);
-        p.setBrush(Qt::white); p.drawRect(14, 29, 36, 6);
-        break;
-    case Icon::Fillet: {
-        // Quader mit gerundeter Kante
-        p.setBrush(QColor(150, 185, 230));
-        QPainterPath path;
-        path.moveTo(8, 56); path.lineTo(8, 20); path.lineTo(36, 20);
-        path.arcTo(QRectF(20, 20, 32, 32), 90, -90);
-        path.lineTo(52, 56); path.closeSubpath();
-        p.drawPath(path);
-        p.setPen(QPen(orange, 4)); p.setBrush(Qt::NoBrush);
-        p.drawArc(QRectF(20, 20, 32, 32), 0, 90 * 16);
-        break;
-    }
-    case Icon::Chamfer:
-        p.setBrush(QColor(150, 185, 230));
-        p.drawPolygon(QPolygon({{8, 56}, {8, 20}, {36, 20}, {52, 36}, {52, 56}}));
-        p.setPen(QPen(orange, 4)); p.drawLine(36, 20, 52, 36);
-        break;
-    case Icon::RectPattern:
-        p.setBrush(QColor(150, 185, 230));
-        for (int i = 0; i < 3; ++i) for (int j = 0; j < 3; ++j) p.drawRect(8 + i * 18, 8 + j * 18, 12, 12);
-        p.setBrush(QColor(orange)); p.drawRect(8, 44, 12, 12);
-        break;
-    case Icon::CircPattern:
-        p.setBrush(QColor(150, 185, 230));
-        for (int i = 0; i < 6; ++i) {
-            const double a = i * M_PI / 3;
-            if (i == 0) p.setBrush(QColor(orange)); else p.setBrush(QColor(150, 185, 230));
-            p.drawEllipse(QPointF(32 + 20 * std::cos(a), 32 - 20 * std::sin(a)), 6, 6);
-        }
-        p.setPen(QPen(dark, 2, Qt::DashLine)); p.setBrush(Qt::NoBrush); p.drawEllipse(QPointF(32, 32), 20, 20);
-        break;
-    case Icon::Mirror:
-        p.setBrush(QColor(150, 185, 230));
-        p.drawPolygon(QPolygon({{6, 50}, {26, 50}, {26, 14}}));
-        p.setBrush(QColor(190, 210, 238)); p.setPen(QPen(dark, 2, Qt::DashLine));
-        p.drawPolygon(QPolygon({{58, 50}, {38, 50}, {38, 14}}));
-        p.setPen(QPen(orange, 3, Qt::DashDotLine)); p.drawLine(32, 4, 32, 60);
-        break;
-    case Icon::Polygon: {
-        QPolygonF poly;
-        for (int i = 0; i < 6; ++i) poly << QPointF(32 + 22 * std::cos(i * M_PI / 3), 32 + 22 * std::sin(i * M_PI / 3));
-        p.setPen(QPen(blue, 3)); p.drawPolygon(poly);
-        break;
-    }
-    case Icon::Split:
-        p.setPen(QPen(dark, 2)); p.setBrush(QColor(120, 160, 215));
-        p.drawRect(6, 20, 22, 26);
-        p.setBrush(QColor(235, 170, 90));
-        p.drawRect(36, 20, 22, 26);
-        p.setPen(QPen(orange, 2, Qt::DashLine)); p.drawLine(32, 8, 32, 58);
-        p.setPen(QPen(dark, 2)); p.setBrush(Qt::white);
-        p.drawEllipse(QPointF(28, 33), 3, 3); p.drawEllipse(QPointF(36, 33), 3, 3);
-        break;
-    case Icon::Place: {
-        // Druckbett schraeg von oben, Teil darauf, Drehpfeil
-        p.setPen(QPen(dark, 2)); p.setBrush(QColor(70, 76, 86));
-        p.drawPolygon(QPolygonF({{4, 50}, {20, 38}, {60, 38}, {44, 50}}));
-        p.setBrush(QColor(120, 160, 215));
-        p.drawRect(22, 24, 18, 18);
-        p.setPen(QPen(orange, 3)); p.setBrush(Qt::NoBrush);
-        p.drawArc(QRectF(14, 6, 34, 22), 20 * 16, 140 * 16);
-        p.setPen(Qt::NoPen); p.setBrush(orange);
-        p.drawPolygon(QPolygonF({{46, 8}, {50, 18}, {40, 16}}));
-        break;
-    }
-    case Icon::LayFlat: {
-        p.setPen(QPen(dark, 2)); p.setBrush(QColor(70, 76, 86));
-        p.drawPolygon(QPolygonF({{4, 56}, {20, 46}, {60, 46}, {44, 56}}));
-        p.setBrush(QColor(120, 160, 215));
-        p.drawRect(20, 8, 24, 20);
-        p.setBrush(orange); p.drawRect(20, 24, 24, 4);
-        p.setPen(QPen(orange, 3)); p.drawLine(32, 30, 32, 42);
-        p.setPen(Qt::NoPen); p.setBrush(orange);
-        p.drawPolygon(QPolygonF({{26, 38}, {38, 38}, {32, 45}}));
-        break;
-    }
-    case Icon::SaveAll:
-        p.setPen(QPen(dark, 2)); p.setBrush(QColor(80, 120, 190));
-        p.drawRect(18, 6, 36, 36);
-        p.drawRect(10, 18, 36, 36);
-        p.setBrush(Qt::white); p.drawRect(18, 20, 20, 12);
-        break;
-    case Icon::Rect3: {
-        p.setPen(QPen(blue, 4));
-        const QPolygonF r({{8, 40}, {34, 14}, {56, 36}, {30, 62}});
-        p.drawPolygon(r);
-        p.setPen(Qt::NoPen); p.setBrush(orange);
-        for (const QPointF& q : {r[0], r[1], r[2]}) p.drawEllipse(q, 4, 4);
-        break;
-    }
-    case Icon::RectCenter: case Icon::Rect3Center: {
-        p.setPen(QPen(blue, 4)); p.drawRect(10, 16, 44, 32);
-        p.setPen(QPen(dark, 1.5, Qt::DashLine)); p.drawLine(10, 16, 54, 48); p.drawLine(54, 16, 10, 48);
-        p.setPen(Qt::NoPen); p.setBrush(orange);
-        p.drawEllipse(QPointF(32, 32), 4, 4); p.drawEllipse(QPointF(54, 48), 4, 4);
-        if (kind == Icon::Rect3Center) p.drawEllipse(QPointF(54, 32), 4, 4);
-        break;
-    }
-    case Icon::CircleTangent:
-        p.setPen(QPen(dark, 2)); p.drawLine(4, 54, 60, 54); p.drawLine(6, 58, 32, 4); p.drawLine(58, 58, 32, 4);
-        p.setPen(QPen(blue, 4)); p.drawEllipse(QPointF(32, 38), 14, 14);
-        break;
-    case Icon::Arc3:
-        p.setPen(QPen(blue, 4)); p.drawArc(QRect(10, 14, 44, 44), 0, 180 * 16);
-        p.setPen(Qt::NoPen); p.setBrush(orange);
-        p.drawEllipse(QPointF(10, 36), 4, 4); p.drawEllipse(QPointF(54, 36), 4, 4); p.drawEllipse(QPointF(32, 14), 4, 4);
-        break;
-    case Icon::ArcTangent:
-        p.setPen(QPen(dark, 3)); p.drawLine(4, 50, 30, 50);
-        p.setPen(QPen(blue, 4)); p.drawArc(QRectF(12, 14, 36, 36), 270 * 16, 180 * 16);
-        p.setPen(Qt::NoPen); p.setBrush(orange); p.drawEllipse(QPointF(30, 50), 4, 4);
-        break;
-    case Icon::PolygonOut: {
-        QPolygonF poly;
-        for (int i = 0; i < 6; ++i) poly << QPointF(32 + 26 * std::cos(i * M_PI / 3), 32 + 26 * std::sin(i * M_PI / 3));
-        p.setPen(QPen(blue, 3)); p.drawPolygon(poly);
-        p.setPen(QPen(dark, 1.5, Qt::DashLine)); p.drawEllipse(QPointF(32, 32), 22.5, 22.5);
-        break;
-    }
-    case Icon::Slot:
-        p.setPen(QPen(blue, 3)); p.drawRoundedRect(QRectF(6, 20, 52, 24), 12, 12);
-        p.setPen(QPen(dark, 2, Qt::DashLine)); p.drawLine(18, 32, 46, 32);
-        break;
-    case Icon::SketchFillet:
-        p.setPen(QPen(blue, 3)); p.drawLine(10, 56, 10, 30); p.drawLine(34, 8, 56, 8);
-        p.setPen(QPen(orange, 4)); p.drawArc(QRectF(10, 8, 48, 44), 90 * 16, 90 * 16);
-        break;
-    case Icon::Shell:
-        p.setBrush(QColor(150, 185, 230));
-        p.drawPolygon(QPolygon({{8, 20}, {8, 56}, {56, 56}, {56, 20}, {48, 20}, {48, 48}, {16, 48}, {16, 20}}));
-        p.setPen(QPen(orange, 3)); p.drawLine(16, 20, 48, 20);
-        break;
-    case Icon::Point:
-        p.setPen(QPen(blue, 3)); p.setBrush(Qt::NoBrush);
-        p.drawEllipse(QPointF(32, 32), 10, 10);
-        p.drawLine(12, 32, 52, 32); p.drawLine(32, 12, 32, 52);
-        break;
-    case Icon::Close:
-        p.setBrush(QColor(210, 60, 50)); p.setPen(Qt::NoPen); p.drawRoundedRect(QRect(6, 6, 52, 52), 8, 8);
-        p.setPen(QPen(Qt::white, 6, Qt::SolidLine, Qt::RoundCap));
-        p.drawLine(20, 20, 44, 44); p.drawLine(44, 20, 20, 44);
-        break;
-    }
-    return QIcon(pm);
-}
-
-QIcon modifierIcon(const QColor& c)
-{
-    QPixmap pm(64, 64);
-    pm.fill(Qt::transparent);
-    QPainter p(&pm);
-    p.setRenderHint(QPainter::Antialiasing);
-    QColor fill = c;
-    fill.setAlpha(110);
-    p.setPen(QPen(c, 3, Qt::DashLine));
-    p.setBrush(fill);
-    p.drawPolygon(QPolygon({{10, 26}, {24, 12}, {54, 12}, {54, 40}, {40, 54}, {10, 54}}));
-    p.drawLine(10, 26, 40, 26); p.drawLine(40, 26, 54, 12); p.drawLine(40, 26, 40, 54);
-    return QIcon(pm);
-}
-
-QIcon textIcon(const QString& text)
-{
-    QPixmap pm(64, 64);
-    pm.fill(Qt::transparent);
-    QPainter p(&pm);
-    p.setRenderHint(QPainter::Antialiasing);
-    p.setPen(QPen(QColor(120, 130, 145), 2));
-    p.setBrush(Qt::white);
-    p.drawRoundedRect(QRect(8, 8, 48, 48), 6, 6);
-    p.setPen(QColor(40, 60, 90));
-    p.setFont(QFont("Sans", 24, QFont::Bold));
-    p.drawText(QRect(8, 8, 48, 48), Qt::AlignCenter, text);
-    return QIcon(pm);
-}
 
 QWidget* makePanel(const QString& title, const QList<QAction*>& actions)
 {
@@ -965,7 +598,7 @@ void MainWindow::buildRibbon()
     auto* aMeasure = act("Physikalische\nEigenschaften", Icon::Measure, {}, [this] { cmdMeasure(); });
     auto* aUpdate = act("Neu\nerstellen", Icon::Update, QKeySequence("Ctrl+Shift+Q"), [this] { rebuild(); });
     auto* aParams = act("Parameter", Icon::Measure, {}, [this] { cmdParameters(); });
-    aParams->setIcon(textIcon("fx"));
+    aParams->setIcon(makeIcon(Icon::Params));
     aParams->setToolTip(QString::fromUtf8("Parameter: Bemaßungen und Werte mit Gleichungen verknüpfen, Benutzerparameter anlegen"));
     m_actParams = aParams;
     aUpdate->setToolTip("Alle Features neu berechnen");
@@ -1085,19 +718,19 @@ void MainWindow::buildRibbon()
         {QString::fromUtf8("Polygon einbeschrieben (Ecken auf dem Kreis)"), makeIcon(Icon::Polygon), 0},
         {QString::fromUtf8("Polygon umschrieben (Seiten berühren den Kreis)"), makeIcon(Icon::PolygonOut), 1}});
     auto* sDim = tool("Bemaßung", makeIcon(Icon::Dim), SketchCanvas::Tool::Dimension, "D");
-    auto* cCoin = tool("Koinzident", textIcon(QString::fromUtf8("●")), SketchCanvas::Tool::Coincident);
-    auto* cH = tool("Horizontal", textIcon("H"), SketchCanvas::Tool::Horizontal);
-    auto* cV = tool("Vertikal", textIcon("V"), SketchCanvas::Tool::Vertical);
-    auto* cPar = tool("Parallel", textIcon(QString::fromUtf8("∥")), SketchCanvas::Tool::Parallel);
-    auto* cPerp = tool("Senkrecht", textIcon(QString::fromUtf8("⊥")), SketchCanvas::Tool::Perpendicular);
-    auto* cTan = tool("Tangential", textIcon("T"), SketchCanvas::Tool::Tangent);
-    auto* cEq = tool("Gleich", textIcon("="), SketchCanvas::Tool::Equal);
-    auto* cFix = tool("Fixieren", textIcon("F"), SketchCanvas::Tool::Fix);
-    auto* cMid = tool("Mittelpunkt", textIcon("M"), SketchCanvas::Tool::Midpoint);
+    auto* cCoin = tool("Koinzident", makeIcon(Icon::Coincident), SketchCanvas::Tool::Coincident);
+    auto* cH = tool("Horizontal", makeIcon(Icon::Horizontal), SketchCanvas::Tool::Horizontal);
+    auto* cV = tool("Vertikal", makeIcon(Icon::Vertical), SketchCanvas::Tool::Vertical);
+    auto* cPar = tool("Parallel", makeIcon(Icon::Parallel), SketchCanvas::Tool::Parallel);
+    auto* cPerp = tool("Senkrecht", makeIcon(Icon::Perpendicular), SketchCanvas::Tool::Perpendicular);
+    auto* cTan = tool("Tangential", makeIcon(Icon::Tangent), SketchCanvas::Tool::Tangent);
+    auto* cEq = tool("Gleich", makeIcon(Icon::Equal), SketchCanvas::Tool::Equal);
+    auto* cFix = tool("Fixieren", makeIcon(Icon::Fix), SketchCanvas::Tool::Fix);
+    auto* cMid = tool("Mittelpunkt", makeIcon(Icon::Midpoint), SketchCanvas::Tool::Midpoint);
     auto* sConstr = new QAction(makeIcon(Icon::Construction), "Konstruk-\ntion", this);
     sConstr->setToolTip("Gewähltes Objekt zu Konstruktionsgeometrie machen (zählt nicht zum Profil)");
     connect(sConstr, &QAction::triggered, this, [this] { m_canvas->toggleConstruction(); });
-    auto* sShow = new QAction(textIcon("H V"), QString::fromUtf8("Abhängig-\nkeiten"), this);
+    auto* sShow = new QAction(makeIcon(Icon::ShowConstraints), QString::fromUtf8("Abhängig-\nkeiten"), this);
     sShow->setCheckable(true);
     sShow->setChecked(true);
     connect(sShow, &QAction::toggled, this, [this](bool on) { m_canvas->setShowConstraints(on); });
@@ -1263,12 +896,12 @@ void MainWindow::buildFileMenu()
     updateRecentMenu();
     for (QAction* a : {aSave, aSaveAs, aStl, aStep, aGcode, aClose}) m_docActions.push_back(a);
 
-    m_undoAction = new QAction(style()->standardIcon(QStyle::SP_ArrowBack), QString::fromUtf8("Rückgängig"), this);
+    m_undoAction = new QAction(makeIcon(Icon::Undo), QString::fromUtf8("Rückgängig"), this);
     m_undoAction->setShortcut(QKeySequence::Undo);
     m_undoAction->setToolTip(QString::fromUtf8("Rückgängig (Strg+Z)"));
     connect(m_undoAction, &QAction::triggered, this, [this] { cmdUndo(); });
     addAction(m_undoAction);
-    m_redoAction = new QAction(style()->standardIcon(QStyle::SP_ArrowForward), "Wiederholen", this);
+    m_redoAction = new QAction(makeIcon(Icon::Redo), "Wiederholen", this);
     m_redoAction->setShortcuts({QKeySequence::Redo, QKeySequence("Ctrl+Y")});
     m_redoAction->setToolTip("Wiederholen (Strg+Y)");
     connect(m_redoAction, &QAction::triggered, this, [this] { cmdRedo(); });
@@ -2011,26 +1644,6 @@ void MainWindow::cmdMirror()
 }
 
 namespace {
-QIcon directionIcon(int kind); // weiter unten
-// Querschnitt einer Bohrungsart fuer die Palette
-QIcon holeTypeIcon(int kind)
-{
-    QPixmap pm(48, 48);
-    pm.fill(Qt::transparent);
-    QPainter p(&pm);
-    p.setRenderHint(QPainter::Antialiasing);
-    p.setPen(QPen(QColor(50, 60, 75), 2));
-    p.setBrush(QColor(150, 185, 230));
-    QPolygonF hole;
-    if (kind == 0) hole = QPolygonF({{18, 6}, {30, 6}, {30, 36}, {24, 42}, {18, 36}});
-    else if (kind == 1) hole = QPolygonF({{12, 6}, {36, 6}, {36, 16}, {30, 16}, {30, 36}, {24, 42}, {18, 36}, {18, 16}, {12, 16}});
-    else hole = QPolygonF({{10, 6}, {38, 6}, {30, 16}, {30, 36}, {24, 42}, {18, 36}, {18, 16}});
-    p.drawRect(4, 6, 40, 38);
-    p.setBrush(Qt::white);
-    p.drawPolygon(hole);
-    return QIcon(pm);
-}
-
 ValueEdit* paramEdit(const fw::FeaturePtr& f, const std::string& key, double value, const QString& unit, ValueEdit::Evaluator ev)
 {
     auto* e = new ValueEdit(unit, std::move(ev));
@@ -2530,40 +2143,6 @@ void MainWindow::cmdEditFeature(const fw::FeaturePtr& f)
 }
 
 namespace {
-QIcon opIcon(fw::BooleanOp op)
-{
-    QPixmap pm(48, 48);
-    pm.fill(Qt::transparent);
-    QPainter p(&pm);
-    p.setRenderHint(QPainter::Antialiasing);
-    const QColor a(120, 160, 215), dark(50, 60, 75);
-    p.setPen(QPen(dark, 2));
-    QPainterPath r1, r2;
-    r1.addEllipse(QRectF(6, 10, 24, 24));
-    r2.addEllipse(QRectF(18, 14, 24, 24));
-    switch (op) {
-    case fw::BooleanOp::Join: p.fillPath(r1.united(r2), a); p.drawPath(r1.united(r2)); break;
-    case fw::BooleanOp::Cut: p.fillPath(r1.subtracted(r2), a); p.drawPath(r1); p.setPen(QPen(dark, 1, Qt::DashLine)); p.drawPath(r2); break;
-    case fw::BooleanOp::Intersect: p.fillPath(r1.intersected(r2), a); p.setPen(QPen(dark, 1, Qt::DashLine)); p.drawPath(r1); p.drawPath(r2); break;
-    }
-    return QIcon(pm);
-}
-
-QIcon directionIcon(int kind) // 0 Standard, 1 umgekehrt, 2 symmetrisch
-{
-    QPixmap pm(48, 48);
-    pm.fill(Qt::transparent);
-    QPainter p(&pm);
-    p.setRenderHint(QPainter::Antialiasing);
-    const QColor dark(50, 60, 75), orange(235, 140, 30);
-    p.setPen(QPen(dark, 2));
-    p.setBrush(QColor(150, 185, 230));
-    const int top = kind == 0 ? 8 : kind == 1 ? 24 : 14;
-    p.drawRect(12, top, 24, 18);
-    p.setPen(QPen(orange, 3));
-    p.drawLine(6, 24, 42, 24);
-    return QIcon(pm);
-}
 } // namespace
 
 void MainWindow::beginFeatureEdit(const fw::FeaturePtr& f, bool isNew, const std::string& backup)
