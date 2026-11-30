@@ -46,8 +46,27 @@ jobs:
           Copy-Item build\Release\formwerk.exe dist\
           Copy-Item build\Release\*.dll dist\
           & build\vcpkg_installed\x64-windows\tools\Qt6\bin\windeployqt.exe --release --no-translations dist\formwerk.exe
+          # Visual-C++-Laufzeit mitliefern, damit kein separates Redistributable noetig ist
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          $crt = Get-ChildItem "$vs\VC\Redist\MSVC\*\x64\Microsoft.VC143.CRT" -Directory | Sort-Object FullName | Select-Object -Last 1
+          Copy-Item "$($crt.FullName)\*.dll" dist\
+          Get-ChildItem dist -Filter vc_redist*.exe | Remove-Item
+
+      - name: Setup bauen
+        run: |
+          $ver = (Select-String -Path CMakeLists.txt -Pattern 'project\(FormWerk VERSION ([0-9.]+)').Matches[0].Groups[1].Value
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress; }
+          & $iscc /Q "/DAppVersion=$ver" "/DSourceDir=$PWD\dist" "/DOutputDir=$PWD\setup" packaging\formwerk.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-ChildItem setup
 
       - uses: actions/upload-artifact@v4
         with:
           name: FormWerk-Windows
           path: dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FormWerk-Setup
+          path: setup

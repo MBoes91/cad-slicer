@@ -99,6 +99,11 @@ if(FORMWERK_BUILD_APP)
     src/app/SketchCanvas.cpp
     src/app/PropertyPanel.cpp
     src/app/MarkingMenu.cpp)
+  if(WIN32)
+    # Programmsymbol und Versionsangaben
+    configure_file(packaging/formwerk.rc.in ${CMAKE_CURRENT_BINARY_DIR}/formwerk.rc @ONLY)
+    target_sources(formwerk PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/formwerk.rc)
+  endif()
   target_link_libraries(formwerk PRIVATE formwerk_slicer Qt6::Widgets Qt6::Concurrent Qt6::Network TKService TKV3d TKOpenGl)
 endif()
 

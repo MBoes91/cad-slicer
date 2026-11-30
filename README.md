@@ -101,7 +101,15 @@ Technik: C++17, Qt 6 (Oberfläche), OpenCascade (CAD-Kernel), Clipper (2D-Polygo
 ## Programm unter Windows 10 holen
 
 Ohne selbst zu kompilieren: Auf GitHub unter **Actions → Windows-Build** den letzten erfolgreichen
-Lauf öffnen und das Artefakt **FormWerk-Windows** herunterladen, entpacken, `formwerk.exe` starten.
+Lauf öffnen. Dort gibt es zwei Artefakte:
+
+- **FormWerk-Setup**: entpacken, `FormWerk-Setup-x.y.z.exe` ausführen. Installiert nach
+  `C:\Program Files\FormWerk`, legt Startmenü- und auf Wunsch Desktop-Verknüpfung an, öffnet
+  `.fwpart`/`.fwasm` per Doppelklick und lässt sich unter *Einstellungen › Apps* deinstallieren.
+  Ein Update installiert man einfach über die alte Version.
+- **FormWerk-Windows**: portable Version zum Entpacken, `formwerk.exe` starten.
+
+Windows SmartScreen kann warnen, weil das Programm nicht signiert ist: „Weitere Informationen“ → „Trotzdem ausführen“.
 Der allererste Lauf dauert lange (Qt und OpenCascade werden einmalig gebaut), danach geht es schnell.
 
 ## Selbst bauen unter Windows 10
