@@ -20,6 +20,8 @@
 #include <Bnd_Box.hxx>
 #include "slicer/Settings.h"
 #include "slicer/Slicer.h"
+#include "slicer/Arrange.h"
+#include <BRepBuilderAPI_Transform.hxx>
 
 #include <BRepGProp.hxx>
 #include <BRepAdaptor_Curve.hxx>
@@ -1076,6 +1078,51 @@ static void testRibDraft()
     }
 }
 
+static void testArrange()
+{
+    // Vier Quader 60x40x10, einer 150x30x5 (laenger als die halbe Breite), einer zu gross
+    std::vector<TopoDS_Shape> parts;
+    for (int i = 0; i < 4; ++i) parts.push_back(BRepPrimAPI_MakeBox(gp_Pnt(i * 100, 50, 7), 60, 40, 10).Shape());
+    parts.push_back(BRepPrimAPI_MakeBox(gp_Pnt(-20, -20, -3), 30, 150, 5).Shape()); // muss quer liegen
+    parts.push_back(BRepPrimAPI_MakeBox(300, 300, 10).Shape());
+    const auto r = fw::arrangeOnBed(parts, 200, 200, 250, 5);
+    CHECK(r.tooBig.size() == 1 && r.tooBig[0] == 5);
+    CHECK(r.plates.size() == 1);
+    if (r.plates.size() == 1) {
+        const auto& p = r.plates[0];
+        CHECK(p.parts.size() == 5);
+        CHECK(p.sizeX <= 200 + 1e-6 && p.sizeY <= 200 + 1e-6);
+        // Alle Teile auf Z=0, keine Ueberschneidungen (Abstand >= 5)
+        std::vector<Bnd_Box> boxes;
+        for (size_t k = 0; k < p.parts.size(); ++k) {
+            Bnd_Box b;
+            BRepBndLib::Add(BRepBuilderAPI_Transform(parts[static_cast<size_t>(p.parts[k])], p.moves[k], true).Shape(), b);
+            double x0, y0, z0, x1, y1, z1;
+            b.Get(x0, y0, z0, x1, y1, z1);
+            CHECK(std::abs(z0) < 1e-3);
+            b.Enlarge(2.4);
+            boxes.push_back(b);
+        }
+        for (size_t a = 0; a < boxes.size(); ++a)
+            for (size_t b = a + 1; b < boxes.size(); ++b) CHECK(boxes[a].IsOut(boxes[b]));
+        CHECK(std::abs(volume(p.shape) - (4 * 60 * 40 * 10 + 30 * 150 * 5)) < 1.0);
+        // Ein Druck fuer alle Teile
+        fw::PrinterProfile pp;
+        const auto s = fw::slice(p.shape, pp);
+        CHECK(s.ok);
+        CHECK(s.layers.size() == 50);
+    }
+    // Zu viele Teile fuer ein Bett: zweites Bett
+    std::vector<TopoDS_Shape> many(12, BRepPrimAPI_MakeBox(60, 60, 5).Shape());
+    const auto r2 = fw::arrangeOnBed(many, 200, 200, 250, 5);
+    CHECK(r2.plates.size() == 2);
+    CHECK(r2.plates.size() == 2 && r2.plates[0].parts.size() == 9 && r2.plates[1].parts.size() == 3);
+    // Gemischte Lage: zwei Teile hochkant, eines quer passen auf ein Bett
+    std::vector<TopoDS_Shape> three(3, BRepPrimAPI_MakeBox(110, 70, 25).Shape());
+    const auto r3 = fw::arrangeOnBed(three, 208, 208, 250, 6);
+    CHECK(r3.plates.size() == 1);
+}
+
 static void testMeasure()
 {
     // Quader 30 x 20 x 10 mit Bohrung d = 8 (Mitte 15, 10)
@@ -1357,6 +1404,7 @@ int main()
     testSweepLoft();
     testRibDraft();
     testMeasure();
+    testArrange();
     testWorkFeatures();
     testThread();
     testPlacement();

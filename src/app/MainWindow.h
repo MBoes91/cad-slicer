@@ -3,6 +3,7 @@
 #include "core/PartDocument.h"
 #include "core/WorkFeatures.h"
 #include "slicer/Slicer.h"
+#include "slicer/Arrange.h"
 #include "app/SketchCanvas.h"
 #include "app/PropertyPanel.h"
 
@@ -142,6 +143,11 @@ private:
     void clearSplitView();
     void refreshPartCombo();
     TopoDS_Shape printBody();
+    // Mehrere Teile auf einem Bett (Eintraege nach den Einzelteilen in der Teileauswahl)
+    const fw::ArrangeResult& ensurePlates();
+    int plateIndex() const;
+    QString plateName(int index);
+    std::vector<fw::PrintModifier> printModifiers(const fw::PrintPlacement& pl, const TopoDS_Shape& raw);
     // Lage auf dem Druckbett (je Druckteil, -1 = ganzes Bauteil)
     int placementKey() const;
     fw::PrintPlacement currentPlacement() const { return m_doc.placement(placementKey()); }
@@ -283,6 +289,8 @@ private:
     fw::SplitResult m_split;
     std::string m_splitKey;
     int m_activePart = 0;
+    fw::ArrangeResult m_plates;
+    std::string m_platesKey;
     std::vector<Handle(AIS_Shape)> m_splitAis;
     class QComboBox* m_partCombo = nullptr;
     Handle(ToolpathPreview) m_previewAis;

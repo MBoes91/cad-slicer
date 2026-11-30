@@ -1049,7 +1049,7 @@ void MainWindow::buildRibbon()
     auto* aSplit = act("Teilen", Icon::Split, {}, [this] { cmdSplit(); });
     aSplit->setToolTip(QString::fromUtf8("Zu großes Bauteil für den Bauraum teilen, mit Passstiften, Zapfen, Schwalbenschwanz oder Schraube"));
     auto* aSaveAll = act("Alle Teile\nspeichern", Icon::SaveAll, {}, [this] { cmdSaveAllGcode(); });
-    aSaveAll->setToolTip(QString::fromUtf8("Jedes Teil slicen und als eigene G-Code-Datei speichern"));
+    aSaveAll->setToolTip(QString::fromUtf8("Alle Teile slicen: angeordnet auf möglichst wenigen Betten oder jedes Teil als eigene G-Code-Datei"));
     auto* splitPanel = makePanel("Teilen", {aSplit, aSaveAll});
     auto* aPlace = act("Lage", Icon::Place, {}, [this] { cmdPlacement(false); });
     aPlace->setToolTip(QString::fromUtf8("Druckteil auf dem Bett drehen und verschieben"));
@@ -1059,7 +1059,7 @@ void MainWindow::buildRibbon()
     m_docActions.push_back(aLayFlat);
     {
         m_partCombo = new QComboBox;
-        m_partCombo->setMinimumWidth(170);
+        m_partCombo->setMinimumWidth(250);
         m_partCombo->setToolTip(QString::fromUtf8("Teil, das geslict und gespeichert wird"));
         connect(m_partCombo, &QComboBox::activated, this, [this](int i) {
             if (i == m_activePart) return;
@@ -1068,6 +1068,7 @@ void MainWindow::buildRibbon()
             const bool wasPreview = m_printPreview;
             if (m_printPreview) setPrintPreview(false);
             showSplitView();
+            m_view->fitAll();
             if (wasPreview) startSlice({});
         });
         auto* box = new QWidget;
@@ -3247,7 +3248,7 @@ void MainWindow::startSlice(std::function<void()> then)
     const fw::PrintPlacement pl = currentPlacement();
     const TopoDS_Shape body = fw::placeForPrint(raw, pl);
     const fw::PrinterProfile profile = m_profile;
-    const std::vector<fw::PrintModifier> modifiers = fw::placeModifiers(m_doc.modifiers(), pl, raw);
+    const std::vector<fw::PrintModifier> modifiers = printModifiers(pl, raw);
     auto* progress = &m_sliceProgress;
     auto* cancel = &m_cancelSlice;
     m_sliceWatcher->setFuture(QtConcurrent::run([body, profile, modifiers, progress, cancel, pl] {
@@ -3307,6 +3308,8 @@ void MainWindow::cmdSaveGcode()
     QString base = m_filePath.isEmpty() ? QString::fromStdString(m_doc.name()) : QFileInfo(m_filePath).completeBaseName();
     if (m_split.ok && m_activePart >= 0 && m_activePart < static_cast<int>(m_split.parts.size()) && !m_doc.splitPlan().empty())
         base += "_" + QString::fromStdString(m_split.parts[static_cast<size_t>(m_activePart)].name).section(' ', 0, 1).replace(' ', '-').toLower();
+    else if (plateIndex() >= 0)
+        base += ensurePlates().plates.size() > 1 ? QString("_bett%1").arg(plateIndex() + 1) : QString("_alle-teile");
     const QString path = QFileDialog::getSaveFileName(this, "G-Code speichern", base + ".gcode", "G-Code (*.gcode)");
     if (path.isEmpty()) return;
     QFile file(path);
@@ -3325,6 +3328,7 @@ void MainWindow::cmdPrintSettings()
     m_profile = dlg.profile();
     QSettings().setValue("druckprofil", QByteArray::fromStdString(fw::serializeProfile(m_profile)));
     m_profileLabel->setText(QString::fromStdString(m_profile.name));
+    refreshPartCombo();
     const bool wasPreview = m_printPreview;
     m_slice = fw::SliceResult{};
     if (m_printPreview) setPrintPreview(false);
@@ -3355,7 +3359,7 @@ void MainWindow::setPrintPreview(bool on)
         {
             const TopoDS_Shape raw = printBody();
             const fw::PrintPlacement pl = currentPlacement();
-            const std::vector<fw::PrintModifier> mods = fw::placeModifiers(m_doc.modifiers(), pl, raw);
+            const std::vector<fw::PrintModifier> mods = printModifiers(pl, raw);
             displayModifiers(fw::bedPlacement(fw::placeForPrint(raw, pl), m_profile, pl.x, pl.y), &mods);
         }
         m_layerSlider->blockSignals(true);
@@ -3781,6 +3785,12 @@ bool MainWindow::ensureSplit()
 
 TopoDS_Shape MainWindow::printBody()
 {
+    if (ensureSplit() && plateIndex() >= 0) {
+        const auto& plates = ensurePlates();
+        const int idx = plateIndex();
+        if (idx < static_cast<int>(plates.plates.size())) return plates.plates[static_cast<size_t>(idx)].shape;
+        m_activePart = 0;
+    }
     if (ensureSplit() && m_activePart >= 0 && m_activePart < static_cast<int>(m_split.parts.size()))
         return m_split.parts[static_cast<size_t>(m_activePart)].shape;
     if (!m_doc.splitPlan().empty()) {
@@ -3807,6 +3817,10 @@ void MainWindow::refreshPartCombo()
                                      .arg(x1 - x0, 0, 'f', 0).arg(y1 - y0, 0, 'f', 0).arg(z1 - z0, 0, 'f', 0)
                                      .arg(fits ? "" : QString::fromUtf8("  ⚠ zu groß")));
         }
+        const auto& plates = ensurePlates();
+        for (size_t k = 0; k < plates.plates.size(); ++k)
+            m_partCombo->addItem(plateName(static_cast<int>(k)));
+        if (m_activePart >= m_partCombo->count()) m_activePart = 0;
         m_partCombo->setCurrentIndex(m_activePart);
         m_partCombo->setEnabled(true);
     } else {
@@ -3838,28 +3852,55 @@ void MainWindow::showSplitView()
     }
     if (!m_bodyAis.IsNull()) ctx->Erase(m_bodyAis, false);
     for (auto& s : m_sketchAis) ctx->Erase(s, false);
+    static const Quantity_Color colors[] = {
+        Quantity_Color(0.45, 0.62, 0.85, Quantity_TOC_sRGB), Quantity_Color(0.92, 0.66, 0.35, Quantity_TOC_sRGB),
+        Quantity_Color(0.50, 0.78, 0.55, Quantity_TOC_sRGB), Quantity_Color(0.85, 0.52, 0.60, Quantity_TOC_sRGB),
+        Quantity_Color(0.70, 0.60, 0.88, Quantity_TOC_sRGB), Quantity_Color(0.85, 0.80, 0.40, Quantity_TOC_sRGB)};
+    auto showPart = [&](const TopoDS_Shape& shape, const Quantity_Color& color, double transparency) {
+        Handle(AIS_Shape) a = new AIS_Shape(shape);
+        a->SetColor(color);
+        a->SetMaterial(Graphic3d_NameOfMaterial_Plastified);
+        a->Attributes()->SetFaceBoundaryDraw(true);
+        a->Attributes()->SetFaceBoundaryAspect(new Prs3d_LineAspect(Quantity_NOC_GRAY20, Aspect_TOL_SOLID, 1.0));
+        if (transparency > 0) a->SetTransparency(transparency);
+        ctx->Display(a, AIS_Shaded, -1, false);
+        ctx->Deactivate(a);
+        m_splitAis.push_back(a);
+    };
+
+    // Alle Teile angeordnet auf dem Druckbett
+    if (const int idx = plateIndex(); idx >= 0 && idx < static_cast<int>(ensurePlates().plates.size())) {
+        const fw::BedPlate& plate = m_plates.plates[static_cast<size_t>(idx)];
+        const fw::PrintPlacement pl = currentPlacement();
+        gp_Trsf shift;
+        shift.SetTranslation(fw::bedPlacement(fw::placeForPrint(plate.shape, pl), m_profile, pl.x, pl.y));
+        const gp_Trsf rot = fw::placementRotation(pl, plate.shape);
+        showPart(BRepPrimAPI_MakeBox(gp_Pnt(0, 0, -1.0), m_profile.bedX, m_profile.bedY, 1.0).Shape(),
+                 Quantity_Color(0.20, 0.22, 0.25, Quantity_TOC_sRGB), 0);
+        for (size_t k = 0; k < plate.parts.size(); ++k) {
+            const int i = plate.parts[k];
+            const auto& part = m_split.parts[static_cast<size_t>(i)];
+            const TopoDS_Shape placed = fw::placeForPrint(part.shape, m_doc.placement(i));
+            showPart(BRepBuilderAPI_Transform(placed, shift * rot * plate.moves[k], true).Shape(),
+                     part.pins ? Quantity_Color(0.55, 0.55, 0.58, Quantity_TOC_sRGB) : colors[static_cast<size_t>(i) % 6], 0);
+        }
+        std::vector<fw::PrintModifier> none;
+        displayModifiers(gp_Vec(), &none);
+        m_view->redraw();
+        return;
+    }
 
     // Explosionsansicht: Teile entlang der Schnittachsen auseinandergezogen
     Bnd_Box box;
     BRepBndLib::Add(m_doc.body(), box);
     const double gap = box.IsVoid() ? 20.0 : 10.0 + 0.12 * std::sqrt(box.SquareExtent());
-    static const Quantity_Color colors[] = {
-        Quantity_Color(0.45, 0.62, 0.85, Quantity_TOC_sRGB), Quantity_Color(0.92, 0.66, 0.35, Quantity_TOC_sRGB),
-        Quantity_Color(0.50, 0.78, 0.55, Quantity_TOC_sRGB), Quantity_Color(0.85, 0.52, 0.60, Quantity_TOC_sRGB),
-        Quantity_Color(0.70, 0.60, 0.88, Quantity_TOC_sRGB), Quantity_Color(0.85, 0.80, 0.40, Quantity_TOC_sRGB)};
     for (size_t i = 0; i < m_split.parts.size(); ++i) {
         const auto& part = m_split.parts[i];
         gp_Trsf t;
         t.SetTranslation(part.explode * gap);
-        Handle(AIS_Shape) a = new AIS_Shape(BRepBuilderAPI_Transform(part.shape, t, true).Shape());
-        a->SetColor(part.pins ? Quantity_Color(0.55, 0.55, 0.58, Quantity_TOC_sRGB) : colors[i % 6]);
-        a->SetMaterial(Graphic3d_NameOfMaterial_Plastified);
-        a->Attributes()->SetFaceBoundaryDraw(true);
-        a->Attributes()->SetFaceBoundaryAspect(new Prs3d_LineAspect(Quantity_NOC_GRAY20, Aspect_TOL_SOLID, 1.0));
-        if (static_cast<int>(i) != m_activePart) a->SetTransparency(0.55);
-        ctx->Display(a, AIS_Shaded, -1, false);
-        ctx->Deactivate(a);
-        m_splitAis.push_back(a);
+        showPart(BRepBuilderAPI_Transform(part.shape, t, true).Shape(),
+                 part.pins ? Quantity_Color(0.55, 0.55, 0.58, Quantity_TOC_sRGB) : colors[i % 6],
+                 static_cast<int>(i) != m_activePart ? 0.55 : 0.0);
     }
     m_view->redraw();
 }
@@ -3909,37 +3950,81 @@ void MainWindow::cmdSaveAllGcode()
             QString::fromUtf8("Das Bauteil ist nicht geteilt. Über \"Teilen\" Schnitte festlegen oder \"G-Code speichern\" verwenden."));
         return;
     }
+    const auto& plates = ensurePlates();
+    const int n = static_cast<int>(m_split.parts.size());
+    bool onBed = false;
+    {
+        QMessageBox ask(QMessageBox::Question, "Alle Teile speichern",
+                        QString::fromUtf8("%1 Teile lassen sich %2 anordnen.%3\n\n"
+                                          "Auf einem Bett werden alle Teile in einem Druck gefertigt. "
+                                          "Einzeln entsteht für jedes Teil eine eigene Datei.")
+                            .arg(n)
+                            .arg(plates.plates.size() == 1 ? QString::fromUtf8("auf einem Druckbett")
+                                                           : QString::fromUtf8("auf %1 Druckbetten").arg(plates.plates.size()))
+                            .arg(plates.tooBig.empty() ? QString()
+                                                       : QString::fromUtf8(" %1 Teil(e) passen nicht auf das Bett.").arg(plates.tooBig.size())),
+                        QMessageBox::Cancel, this);
+        auto* bed = ask.addButton(plates.plates.size() == 1 ? QString::fromUtf8("Alle auf einem Bett")
+                                                            : QString::fromUtf8("Auf %1 Betten").arg(plates.plates.size()),
+                                  QMessageBox::AcceptRole);
+        auto* single = ask.addButton(QString::fromUtf8("Jedes Teil einzeln"), QMessageBox::AcceptRole);
+        ask.setDefaultButton(bed);
+        if (plates.plates.empty()) bed->setEnabled(false);
+        ask.exec();
+        if (ask.clickedButton() != bed && ask.clickedButton() != single) return;
+        onBed = ask.clickedButton() == bed;
+    }
     const QString dir = QFileDialog::getExistingDirectory(this, QString::fromUtf8("Ordner für die G-Code-Dateien"),
         m_filePath.isEmpty() ? QString() : QFileInfo(m_filePath).absolutePath());
     if (dir.isEmpty()) return;
     const QString base = m_filePath.isEmpty() ? QString::fromStdString(m_doc.name()) : QFileInfo(m_filePath).completeBaseName();
-    const int n = static_cast<int>(m_split.parts.size());
-    QProgressDialog progress(QString::fromUtf8("Teile werden geslict ..."), "Abbrechen", 0, n * 100, this);
+
+    struct Job { QString label, file; TopoDS_Shape shape; fw::PrintPlacement pl; std::vector<fw::PrintModifier> mods; };
+    std::vector<Job> jobs;
+    QStringList failed;
+    if (onBed) {
+        for (size_t k = 0; k < plates.plates.size(); ++k) {
+            const int key = 1000 + static_cast<int>(k);
+            jobs.push_back({plateName(static_cast<int>(k)).section("  (", 0, 0),
+                            plates.plates.size() == 1 ? QString("%1_alle-teile.gcode").arg(base) : QString("%1_bett%2.gcode").arg(base).arg(k + 1),
+                            plates.plates[k].shape, m_doc.placement(key), {}});
+        }
+        for (int i : plates.tooBig)
+            failed << QString::fromUtf8("%1: passt nicht auf das Bett").arg(QString::fromStdString(m_split.parts[static_cast<size_t>(i)].name));
+    } else {
+        for (int i = 0; i < n; ++i) {
+            const auto& part = m_split.parts[static_cast<size_t>(i)];
+            const fw::PrintPlacement pl = m_doc.placement(i);
+            jobs.push_back({QString::fromStdString(part.name),
+                            QString("%1_%2.gcode").arg(base, part.pins ? QString("passstifte") : QString("teil%1").arg(i + 1)),
+                            part.shape, pl, fw::placeModifiers(m_doc.modifiers(), pl, part.shape)});
+        }
+    }
+    const int count = static_cast<int>(jobs.size());
+    QProgressDialog progress(QString::fromUtf8("Wird geslict ..."), "Abbrechen", 0, count * 100, this);
     progress.setWindowModality(Qt::WindowModal);
     progress.setMinimumDuration(0);
-    QStringList done, failed;
+    QStringList done;
     double seconds = 0, grams = 0;
-    for (int i = 0; i < n && !progress.wasCanceled(); ++i) {
-        const auto& part = m_split.parts[static_cast<size_t>(i)];
-        progress.setLabelText(QString::fromUtf8("%1 von %2: %3").arg(i + 1).arg(n).arg(QString::fromStdString(part.name)));
-        const fw::PrintPlacement pl = m_doc.placement(i);
-        const auto r = fw::slice(fw::placeForPrint(part.shape, pl), m_profile, [&](double f) {
+    for (int i = 0; i < count && !progress.wasCanceled(); ++i) {
+        const Job& job = jobs[static_cast<size_t>(i)];
+        progress.setLabelText(QString::fromUtf8("%1 von %2: %3").arg(i + 1).arg(count).arg(job.label));
+        const auto r = fw::slice(fw::placeForPrint(job.shape, job.pl), m_profile, [&](double f) {
             progress.setValue(i * 100 + static_cast<int>(f * 99));
             QApplication::processEvents();
             return !progress.wasCanceled();
-        }, fw::placeModifiers(m_doc.modifiers(), pl, part.shape), pl.x, pl.y);
+        }, job.mods, job.pl.x, job.pl.y);
         if (r.cancelled) break;
-        const QString name = QString("%1_%2.gcode").arg(base, part.pins ? QString("passstifte")
-                                                                        : QString("teil%1").arg(i + 1));
-        if (!r.ok) { failed << QString("%1: %2").arg(QString::fromStdString(part.name), QString::fromStdString(r.error)); continue; }
-        QFile f(QDir(dir).filePath(name));
-        if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate)) { failed << name; continue; }
+        if (!r.ok) { failed << QString("%1: %2").arg(job.label, QString::fromStdString(r.error)); continue; }
+        QFile f(QDir(dir).filePath(job.file));
+        if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate)) { failed << job.file; continue; }
         f.write(QByteArray::fromStdString(r.gcode));
-        done << name;
+        const int minutes = static_cast<int>(r.estimatedSeconds / 60 + 0.5);
+        done << QString::fromUtf8("%1  (%2 h %3 min, %4 g)").arg(job.file).arg(minutes / 60).arg(minutes % 60).arg(r.filamentGrams, 0, 'f', 0);
         seconds += r.estimatedSeconds;
         grams += r.filamentGrams;
     }
-    progress.setValue(n * 100);
+    progress.setValue(count * 100);
     const int minutes = static_cast<int>(seconds / 60 + 0.5);
     QString text = QString::fromUtf8("%1 Datei(en) gespeichert in %2\n\n%3\n\nGesamt ca. %4 h %5 min, %6 g Filament")
                        .arg(done.size()).arg(dir, done.join("\n")).arg(minutes / 60).arg(minutes % 60).arg(grams, 0, 'f', 0);
@@ -3947,11 +4032,67 @@ void MainWindow::cmdSaveAllGcode()
     QMessageBox::information(this, "Alle Teile speichern", text);
 }
 
+// --- Mehrere Teile auf einem Bett ------------------------------------------------
+
+static double printMargin(const fw::PrinterProfile& pp)
+{
+    return pp.brimWidth + (pp.skirtLoops > 0 ? pp.skirtDistance + pp.skirtLoops * pp.lineWidth : 0.0);
+}
+
+int MainWindow::plateIndex() const
+{
+    if (m_doc.splitPlan().empty() || !m_split.ok) return -1;
+    const int n = static_cast<int>(m_split.parts.size());
+    return m_activePart >= n ? m_activePart - n : -1;
+}
+
+const fw::ArrangeResult& MainWindow::ensurePlates()
+{
+    if (!ensureSplit()) {
+        m_plates = fw::ArrangeResult{};
+        m_platesKey.clear();
+        return m_plates;
+    }
+    const double margin = printMargin(m_profile);
+    const double spacing = std::max(6.0, 2 * m_profile.brimWidth + 4.0);
+    std::ostringstream key;
+    key << m_splitKey << '|' << m_profile.bedX << ',' << m_profile.bedY << ',' << m_profile.maxZ << ',' << margin << ',' << spacing;
+    for (size_t i = 0; i < m_split.parts.size(); ++i) key << '|' << fw::placementToText(static_cast<int>(i), m_doc.placement(static_cast<int>(i)));
+    if (key.str() == m_platesKey) return m_plates;
+    std::vector<TopoDS_Shape> placed;
+    for (size_t i = 0; i < m_split.parts.size(); ++i)
+        placed.push_back(fw::placeForPrint(m_split.parts[i].shape, m_doc.placement(static_cast<int>(i))));
+    m_plates = fw::arrangeOnBed(placed, m_profile.bedX - 2 * margin, m_profile.bedY - 2 * margin, m_profile.maxZ, spacing);
+    m_platesKey = key.str();
+    return m_plates;
+}
+
+QString MainWindow::plateName(int index)
+{
+    const auto& plates = ensurePlates();
+    if (index < 0 || index >= static_cast<int>(plates.plates.size())) return {};
+    const auto& p = plates.plates[static_cast<size_t>(index)];
+    const QString count = QString::fromUtf8("%1 %2, %3 × %4 mm").arg(p.parts.size()).arg(p.parts.size() == 1 ? "Teil" : "Teile")
+                              .arg(p.sizeX, 0, 'f', 0).arg(p.sizeY, 0, 'f', 0);
+    if (plates.plates.size() == 1)
+        return QString::fromUtf8("Alle auf einem Bett  (%1)").arg(count);
+    return QString::fromUtf8("Bett %1 von %2  (%3)").arg(index + 1).arg(plates.plates.size()).arg(count);
+}
+
+std::vector<fw::PrintModifier> MainWindow::printModifiers(const fw::PrintPlacement& pl, const TopoDS_Shape& raw)
+{
+    // Modifikatoren beziehen sich auf das ganze Bauteil; auf einem Bett mit mehreren Teilen gelten sie nicht
+    if (plateIndex() >= 0) return {};
+    return fw::placeModifiers(m_doc.modifiers(), pl, raw);
+}
+
 // --- Lage auf dem Druckbett ------------------------------------------------------
 
 int MainWindow::placementKey() const
 {
-    return (!m_doc.splitPlan().empty() && m_split.ok) ? m_activePart : -1;
+    if (m_doc.splitPlan().empty() || !m_split.ok) return -1;
+    const int idx = plateIndex();
+    return idx >= 0 ? 1000 + idx : m_activePart;
 }
 
 TopoDS_Shape MainWindow::placedPrintBody()
@@ -3962,7 +4103,7 @@ TopoDS_Shape MainWindow::placedPrintBody()
 
 std::vector<fw::PrintModifier> MainWindow::placedModifiers(const TopoDS_Shape& raw)
 {
-    return fw::placeModifiers(m_doc.modifiers(), currentPlacement(), raw);
+    return printModifiers(currentPlacement(), raw);
 }
 
 void MainWindow::recordChange()
@@ -3980,10 +4121,6 @@ void MainWindow::recordChange()
     updateTitle();
 }
 
-static double printMargin(const fw::PrinterProfile& pp)
-{
-    return pp.brimWidth + (pp.skirtLoops > 0 ? pp.skirtDistance + pp.skirtLoops * pp.lineWidth : 0.0);
-}
 
 void MainWindow::cmdPlacement(bool pickFace)
 {
@@ -4005,7 +4142,8 @@ void MainWindow::cmdPlacement(bool pickFace)
     m_placeBackup = m_doc.placements();
 
     const int key = placementKey();
-    const QString partName = key >= 0 ? QString::fromStdString(m_split.parts[static_cast<size_t>(key)].name) : QString("Bauteil");
+    const QString partName = key >= 1000 ? plateName(key - 1000).section("  (", 0, 0)
+                           : key >= 0 ? QString::fromStdString(m_split.parts[static_cast<size_t>(key)].name) : QString("Bauteil");
     m_panel->begin(makeIcon(Icon::Place), QString::fromUtf8("Lage  ›  %1").arg(partName));
 
     m_placeEdits.clear();
@@ -4245,7 +4383,7 @@ void MainWindow::showPlacementView()
     t.SetTranslation(m_placeShift);
     m_placeAis->SetLocalTransformation(t);
     ctx->Display(m_placeAis, AIS_Shaded, AIS_Shape::SelectionMode(TopAbs_FACE), false);
-    std::vector<fw::PrintModifier> mods = fw::placeModifiers(m_doc.modifiers(), pl, raw);
+    std::vector<fw::PrintModifier> mods = printModifiers(pl, raw);
     displayModifiers(m_placeShift, &mods);
     for (auto& a : m_modifierAis) ctx->Deactivate(a);
 }
@@ -4315,6 +4453,7 @@ void MainWindow::endPlacement(bool accept)
     m_placeBackup.clear();
     m_slice = fw::SliceResult{};
     recordChange();
+    refreshPartCombo(); // Anordnung auf dem Bett haengt von der Lage der Teile ab
     displayModifiers(gp_Vec());
     showSplitView();
     statusBar()->clearMessage();
