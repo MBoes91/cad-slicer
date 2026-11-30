@@ -216,6 +216,8 @@ Handle(Geom2d_Curve) entityCurve2d(const SketchGeometry& g, const SkEntity& e)
         if (minor > major) return new Geom2d_Ellipse(gp_Elips2d(gp_Ax2d(c, gp_Dir2d(-d.Y(), d.X())), minor, major));
         return new Geom2d_Ellipse(gp_Elips2d(gp_Ax2d(c, d), major, minor));
     }
+    case SkType::Text:
+        throw std::runtime_error("Text ist keine Kurve");
     case SkType::Spline: {
         const bool closed = e.pts.size() > 3 && e.pts.front() == e.pts.back();
         const size_t n = closed ? e.pts.size() - 1 : e.pts.size();
@@ -427,7 +429,7 @@ std::pair<int, int> ends(const SkEntity& e)
 std::vector<int> connectedChain(const SketchGeometry& g, int entity)
 {
     const auto& start = g.entities[static_cast<size_t>(entity)];
-    if (start.type == SkType::Circle || start.type == SkType::Ellipse) return {entity};
+    if (start.type == SkType::Circle || start.type == SkType::Ellipse || start.type == SkType::Text) return {entity};
     const auto cls = pointClasses(g);
     std::vector<int> out{entity};
     std::set<int> seen{entity};
@@ -435,7 +437,7 @@ std::vector<int> connectedChain(const SketchGeometry& g, int entity)
         const auto [a, b] = ends(g.entities[static_cast<size_t>(out[k])]);
         for (size_t j = 0; j < g.entities.size(); ++j) {
             const auto& o = g.entities[j];
-            if (seen.count(static_cast<int>(j)) || o.type == SkType::Circle || o.type == SkType::Ellipse) continue;
+            if (seen.count(static_cast<int>(j)) || o.type == SkType::Circle || o.type == SkType::Ellipse || o.type == SkType::Text) continue;
             if (o.construction != start.construction) continue;
             const auto [c, d] = ends(o);
             const int ca = cls[static_cast<size_t>(a)], cb = cls[static_cast<size_t>(b)];
@@ -625,7 +627,7 @@ std::vector<int> offsetChain(SketchGeometry& g, int entity, double x, double y, 
 namespace {
 
 std::vector<int> copyEntities(SketchGeometry& g, const std::vector<int>& ents, const std::function<V2(const V2&)>& map,
-                              bool flips, const std::function<bool(const V2&)>& keepPoint = {})
+                              bool flips, const std::function<bool(const V2&)>& keepPoint = {}, double rotateDeg = 0)
 {
     std::map<int, int> pm;
     auto P = [&](int p) {
@@ -645,6 +647,7 @@ std::vector<int> copyEntities(SketchGeometry& g, const std::vector<int>& ents, c
         e.p0 = P(e.p0); e.p1 = P(e.p1); e.p2 = P(e.p2);
         for (int& p : e.pts) p = P(p);
         if (flips && e.type == SkType::Arc) std::swap(e.p1, e.p2);
+        if (e.type == SkType::Text) e.angle += rotateDeg;   // Text bleibt beim Spiegeln lesbar
         g.entities.push_back(e);
         out.push_back(static_cast<int>(g.entities.size()) - 1);
     }
@@ -696,7 +699,7 @@ std::vector<int> circPatternEntities(SketchGeometry& g, const std::vector<int>& 
         const double ca = std::cos(step * k), sa = std::sin(step * k);
         auto made = copyEntities(g, ents, [&](const V2& q) {
             return V2{cx + (q.x - cx) * ca - (q.y - cy) * sa, cy + (q.x - cx) * sa + (q.y - cy) * ca};
-        }, false, [&](const V2& q) { return std::hypot(q.x - cx, q.y - cy) < 1e-9; });
+        }, false, [&](const V2& q) { return std::hypot(q.x - cx, q.y - cy) < 1e-9; }, step * k * 180.0 / M_PI);
         out.insert(out.end(), made.begin(), made.end());
     }
     g.solve();

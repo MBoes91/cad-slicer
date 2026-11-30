@@ -71,8 +71,14 @@ public:
     // Kanten der Skizze zur Anzeige im 3D-Fenster.
     TopoDS_Shape wireframe() const;
 
+    // Glyphenflaechen aller Skizzentexte (Null, wenn die Skizze keinen Text hat)
+    TopoDS_Shape textProfile() const;
+    bool hasText() const;
+
 private:
     TopoDS_Shape simpleProfile() const;
+    TopoDS_Shape curveProfile() const;
+    std::vector<Region> curveRegions() const;
 
     SketchPlane m_planeType;
     double m_offset;

@@ -97,6 +97,18 @@ int SketchGeometry::addSpline(const std::vector<int>& pts, bool construction)
     return static_cast<int>(entities.size()) - 1;
 }
 
+int SketchGeometry::addText(int anchor, const std::string& text, double height, const std::string& font)
+{
+    SkEntity e;
+    e.type = SkType::Text;
+    e.p0 = anchor;
+    e.r = height;
+    e.text = text;
+    e.font = font;
+    entities.push_back(e);
+    return static_cast<int>(entities.size()) - 1;
+}
+
 int SketchGeometry::addConstraint(const SkConstraint& c)
 {
     constraints.push_back(c);

@@ -10,6 +10,7 @@
 #include "slicer/Settings.h"
 #include "core/PrintPlacement.h"
 #include "core/Thread.h"
+#include "core/Emboss.h"
 
 #include <BRepBuilderAPI_MakePolygon.hxx>
 #include <BRepBuilderAPI_MakeEdge.hxx>
@@ -594,6 +595,8 @@ void MainWindow::buildRibbon()
     aShell->setToolTip(QString::fromUtf8("Wandung: Körper aushöhlen, gewählte Flächen bleiben offen"));
     auto* aThread = act("Gewinde", Icon::Thread, {}, [this] { cmdThread(); });
     aThread->setToolTip(QString::fromUtf8("Gewinde: echtes, druckbares Gewinde auf Bolzen oder in Bohrung (metrisch, G, Trapez, Rund)"));
+    auto* aEmboss = act(QString::fromUtf8("Prägen"), Icon::Emboss, {}, [this] { cmdEmboss(); });
+    aEmboss->setToolTip(QString::fromUtf8("Prägen: Skizzentext oder Kontur erhaben aufsetzen oder vertieft gravieren"));
     auto* aRectPat = act("Rechteckig", Icon::RectPattern, QKeySequence("Ctrl+Shift+R"), [this] { cmdPattern(false); });
     auto* aCircPat = act("Rund", Icon::CircPattern, QKeySequence("Ctrl+Shift+O"), [this] { cmdPattern(true); });
     auto* aMirror = act("Spiegeln", Icon::Mirror, QKeySequence("Ctrl+Shift+M"), [this] { cmdMirror(); });
@@ -619,7 +622,7 @@ void MainWindow::buildRibbon()
         aWorkAxis->setMenu(menu);
     }
     auto* aPrintEnv = act("3D-Druck", Icon::PrintEnv, {}, [this] { enterPrintEnvironment(); });
-    for (QAction* a : {aSketch, aExtrude, aRevolve, aHole, aFillet, aChamfer, aShell, aThread, aRectPat, aCircPat, aMirror, aWorkPlane, aWorkAxis})
+    for (QAction* a : {aSketch, aExtrude, aRevolve, aHole, aFillet, aChamfer, aShell, aThread, aEmboss, aRectPat, aCircPat, aMirror, aWorkPlane, aWorkAxis})
         connect(a, &QAction::triggered, this, [this, a] { m_lastCommand = a; });
     aPrintEnv->setToolTip(QString::fromUtf8("3D-Druck-Umgebung: Druckeinstellungen, Modifikatoren, Slicen, G-Code"));
 
@@ -679,8 +682,8 @@ void MainWindow::buildRibbon()
 
     m_modelActions = {aZone, aEnforce, aBlock, aSketch, aExtrude, aRevolve, aHole, aSlice, m_previewAction, aSave,
                       aSettings, aEvent, aPrintEnv, aMeasure, aUpdate, aExitPrint, aParams,
-                      aFillet, aChamfer, aShell, aThread, aRectPat, aCircPat, aMirror, aWorkPlane, aWorkAxis};
-    m_docActions = {aSketch, aExtrude, aRevolve, aHole, aFillet, aChamfer, aShell, aThread, aRectPat, aCircPat, aMirror, aWorkPlane, aWorkAxis, aPrintEnv, aMeasure, aUpdate, aHome, aFit, aPrev, aPan, aZoom, aOrbit,
+                      aFillet, aChamfer, aShell, aThread, aEmboss, aRectPat, aCircPat, aMirror, aWorkPlane, aWorkAxis};
+    m_docActions = {aSketch, aExtrude, aRevolve, aHole, aFillet, aChamfer, aShell, aThread, aEmboss, aRectPat, aCircPat, aMirror, aWorkPlane, aWorkAxis, aPrintEnv, aMeasure, aUpdate, aHome, aFit, aPrev, aPan, aZoom, aOrbit,
                     aTop, aFront, aRight, aSlice, aSave, aEvent, aZone, aEnforce, aBlock, m_previewAction};
 
     // --- Skizze (kontextuelles Register, nur im Skizzenmodus sichtbar)
@@ -748,6 +751,8 @@ void MainWindow::buildRibbon()
         {QString::fromUtf8("Polygon umschrieben (Seiten berühren den Kreis)"), makeIcon(Icon::PolygonOut), 1}});
     auto* sSpline = tool("Spline", makeIcon(Icon::Spline), SketchCanvas::Tool::Spline);
     sSpline->setToolTip(QString::fromUtf8("Spline: glatte Kurve durch Punkte (Doppelklick beendet, Klick auf den ersten Punkt schließt)"));
+    auto* sText = tool("Text", makeIcon(Icon::Text), SketchCanvas::Tool::Text, "T");
+    sText->setToolTip(QString::fromUtf8("Text (T): Einfügepunkt klicken, Text und Schrift eingeben. Im Bauteil mit „Prägen“ erhaben oder vertieft."));
     // Ellipse steht wie in Inventor unter "Kreis"
     {
         auto* ea = sCircle->menu()->addAction(makeIcon(Icon::Ellipse), QString::fromUtf8("Ellipse"));
@@ -826,7 +831,7 @@ void MainWindow::buildRibbon()
     m_ribbon->setDocumentMode(true);
 
     // Kontextuelle Register stehen wie in Inventor ganz vorne
-    m_sketchPage = makeRibbonPage({makePanel("Erstellen", {sSelect, sLine, sRect, sCircle, sArc, sPolygon, sSlot, sSpline, sPoint}),
+    m_sketchPage = makeRibbonPage({makePanel("Erstellen", {sSelect, sLine, sRect, sCircle, sArc, sPolygon, sSlot, sSpline, sText, sPoint}),
                                    makeSmallPanel("Ändern", {sTrim, sExtend, sOffset, sFillet}, 3, true),
                                    makeSmallPanel("Muster", {sRectPat, sCircPat, sMirror}, 3, true),
                                    makePanel("Bemaßung", {sDim}),
@@ -885,7 +890,7 @@ void MainWindow::buildRibbon()
     m_ribbon->addTab(m_printPage, "3D-Druck");
 
     m_modelTabPage = makeRibbonPage({makePanel("Skizze", {aSketch}),
-                                     makePanel("Erstellen", {aExtrude, aRevolve}),
+                                     makePanel("Erstellen", {aExtrude, aRevolve, aEmboss}),
                                      makePanel("Ändern", {aHole, aFillet, aChamfer, aShell, aThread}),
                                      makePanel("Arbeitselemente", {aWorkPlane, aWorkAxis}),
                                      makePanel("Muster", {aRectPat, aCircPat, aMirror})});
@@ -1356,6 +1361,7 @@ void MainWindow::refreshBrowser()
         else if (f->type() == fw::FeatureType::Mirror) icon = Icon::Mirror;
         else if (f->type() == fw::FeatureType::Shell) icon = Icon::Shell;
         else if (f->type() == fw::FeatureType::Thread) icon = Icon::Thread;
+        else if (auto em = std::dynamic_pointer_cast<fw::EmbossFeature>(f)) { icon = Icon::Emboss; used = em->sketch; }
         else if (f->type() == fw::FeatureType::WorkPlane) icon = Icon::WorkPlane;
         else if (f->type() == fw::FeatureType::WorkAxis) icon = Icon::WorkAxis;
         else if (f->type() == fw::FeatureType::Import) icon = Icon::OpenDoc;
@@ -1732,6 +1738,27 @@ void MainWindow::cmdThread()
     auto th = std::make_shared<fw::ThreadFeature>(m_doc.nextName("Gewinde"));
     m_doc.addFeature(th);
     beginFeatureEdit(th, true, backup);
+}
+
+void MainWindow::cmdEmboss()
+{
+    if (m_editFeature || m_pickingPlane) return;
+    // Bevorzugt die letzte unverbrauchte Skizze mit Text
+    fw::SketchPtr sk;
+    auto all = sketches();
+    for (auto it = all.rbegin(); it != all.rend() && !sk; ++it)
+        if (!m_doc.isUsed(*it) && (*it)->hasText()) sk = *it;
+    if (!sk) sk = defaultProfileSketch();
+    if (!sk) {
+        QMessageBox::information(this, QString::fromUtf8("Prägen"),
+                                 QString::fromUtf8("Bitte zuerst eine Skizze mit Text (Skizze › Text) oder einer geschlossenen Kontur erstellen."));
+        return;
+    }
+    const std::string backup = m_doc.toText();
+    auto em = std::make_shared<fw::EmbossFeature>(m_doc.nextName(QString::fromUtf8("Prägung").toStdString()), sk);
+    em->mode = m_doc.body().IsNull() ? fw::EmbossFeature::Mode::Raise : fw::EmbossFeature::Mode::Raise;
+    m_doc.addFeature(em);
+    beginFeatureEdit(em, true, backup);
 }
 
 void MainWindow::cmdPattern(bool circular)
@@ -2192,6 +2219,7 @@ std::vector<gp_Pnt>* MainWindow::regionPicks() const
 {
     if (auto e = std::dynamic_pointer_cast<fw::ExtrudeFeature>(m_editFeature)) return &e->profilePicksRef();
     if (auto r = std::dynamic_pointer_cast<fw::RevolveFeature>(m_editFeature)) return &r->profilePicksRef();
+    if (auto em = std::dynamic_pointer_cast<fw::EmbossFeature>(m_editFeature)) return &em->picks;
     return nullptr;
 }
 
@@ -2200,6 +2228,7 @@ fw::SketchPtr sketchOf(const fw::FeaturePtr& f)
 {
     if (auto e = std::dynamic_pointer_cast<fw::ExtrudeFeature>(f)) return e->sketch();
     if (auto r = std::dynamic_pointer_cast<fw::RevolveFeature>(f)) return r->sketch();
+    if (auto em = std::dynamic_pointer_cast<fw::EmbossFeature>(f)) return em->sketch;
     return nullptr;
 }
 
@@ -2485,6 +2514,43 @@ void MainWindow::beginFeatureEdit(const fw::FeaturePtr& f, bool isNew, const std
         connect(extentGroup, &QButtonGroup::idClicked, m_panel, apply);
         connect(angle, &ValueEdit::valueEdited, m_panel, apply);
         connect(opGroup, &QButtonGroup::idClicked, m_panel, apply);
+    } else if (auto em = std::dynamic_pointer_cast<fw::EmbossFeature>(f)) {
+        m_panel->begin(makeIcon(Icon::Emboss), QString::fromUtf8("Prägen  ›  %1").arg(QString::fromStdString(em->name())));
+        auto* in = m_panel->addSection("Eingabegeometrie");
+        auto* profile = profileCombo(em->sketch);
+        in->addRow("Profil", profile);
+
+        auto* beh = m_panel->addSection("Verhalten");
+        auto* modeGroup = new QButtonGroup(m_panel);
+        beh->addRow("Art", PropertyPanel::choiceRow(modeGroup,
+            {{opIcon(fw::BooleanOp::Join), QString::fromUtf8("Erhaben (von Fläche prägen)")},
+             {opIcon(fw::BooleanOp::Cut), QString::fromUtf8("Vertieft (von Fläche gravieren)")},
+             {directionIcon(2), QString::fromUtf8("Beides (von Ebene prägen/gravieren)")}}, static_cast<int>(em->mode)));
+        auto* depth = new ValueEdit("mm", evaluator());
+        fw::ParamRef* depthRef = em->params().front().ref;
+        depth->setExpression(QString::fromStdString(depthRef->expr), em->depth);
+        beh->addRow("Tiefe", depth);
+        auto* flip = new QCheckBox("Richtung umkehren");
+        flip->setChecked(em->flip);
+        flip->setToolTip(QString::fromUtf8("Normalerweise automatisch: erhaben vom Körper weg, vertieft in den Körper hinein"));
+        beh->addRow("", flip);
+        m_editDistance = depth;
+
+        auto apply = [this, em, profile, modeGroup, depth, depthRef, flip, sketchAt] {
+            if (auto s = sketchAt(profile->currentIndex())) {
+                if (s != em->sketch) em->picks.clear();
+                em->sketch = s;
+            }
+            em->mode = static_cast<fw::EmbossFeature::Mode>(modeGroup->checkedId());
+            em->depth = depth->value();
+            depthRef->expr = depth->expression().toStdString();
+            em->flip = flip->isChecked();
+            schedulePreview();
+        };
+        connect(profile, &QComboBox::currentIndexChanged, m_panel, apply);
+        connect(modeGroup, &QButtonGroup::idClicked, m_panel, apply);
+        connect(depth, &ValueEdit::valueEdited, m_panel, apply);
+        connect(flip, &QCheckBox::toggled, m_panel, apply);
     } else {
         buildModifyPanel(f);
     }

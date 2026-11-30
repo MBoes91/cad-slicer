@@ -34,7 +34,7 @@ if(NOT CLIPPER_INCLUDE_DIR OR NOT CLIPPER_LIBRARY)
 endif()
 
 set(OCC_CORE_LIBS TKernel TKMath TKG2d TKG3d TKGeomBase TKBRep TKGeomAlgo
-    TKTopAlgo TKPrim TKBO TKShHealing TKBool TKFillet TKOffset TKFeat TKMesh)
+    TKTopAlgo TKPrim TKBO TKShHealing TKBool TKFillet TKOffset TKFeat TKMesh TKService TKV3d)
 
 # --- Kern: parametrisches Bauteil, Skizzen, Features -------------------------
 add_library(formwerk_core STATIC
@@ -47,6 +47,8 @@ add_library(formwerk_core STATIC
   src/core/Thread.cpp
   src/core/WorkFeatures.cpp
   src/core/SketchOps.cpp
+  src/core/SketchText.cpp
+  src/core/Emboss.cpp
   src/core/ImportFeature.cpp
   src/core/Split.cpp
   src/core/PrintPlacement.cpp)

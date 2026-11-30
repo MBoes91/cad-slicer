@@ -15,7 +15,8 @@ struct SkPoint {
 
 // Ellipse: p0 = Mitte, p1 = Ende der Hauptachse, r = Nebenradius.
 // Spline: glatte Kurve durch pts (p0 = erster, p1 = letzter Punkt; p0 == p1 = geschlossen).
-enum class SkType { Line, Circle, Arc, Ellipse, Spline };
+// Text: p0 = Einfuegepunkt (Grundlinie), r = Hoehe der Grossbuchstaben, angle = Drehung in Grad.
+enum class SkType { Line, Circle, Arc, Ellipse, Spline, Text };
 
 struct SkEntity {
     SkType type = SkType::Line;
@@ -23,7 +24,13 @@ struct SkEntity {
     double r = 0;                   // nur Kreis (Bogen: Radius ergibt sich aus den Punkten)
     bool construction = false;
     std::vector<int> pts;           // nur Spline: Stuetzpunkte
+    // nur Text
+    std::string text, font;
+    double angle = 0;
+    int style = 0;                  // Bit 0 fett, Bit 1 kursiv
+    int align = 0;                  // 0 links, 1 mittig, 2 rechts (bezogen auf den Einfuegepunkt)
 };
+enum SkTextStyle { SkBold = 1, SkItalic = 2 };
 // Linie, Kreis und Bogen nehmen an Abhaengigkeiten und Bemassungen teil, Ellipse und Spline nur ueber ihre Punkte
 inline bool isConstrainable(const SkEntity& e) { return e.type == SkType::Line || e.type == SkType::Circle || e.type == SkType::Arc; }
 inline bool hasRadiusVar(const SkEntity& e) { return e.type == SkType::Circle || e.type == SkType::Ellipse; }
@@ -86,6 +93,7 @@ public:
     int addArc(int center, int start, int end, bool construction = false);
     int addEllipse(int center, int majorEnd, double minorRadius, bool construction = false);
     int addSpline(const std::vector<int>& pts, bool construction = false);
+    int addText(int anchor, const std::string& text, double height, const std::string& font = "Arial");
     int addConstraint(const SkConstraint& c);
 
     // Loest das Gleichungssystem ausgehend vom aktuellen Zustand

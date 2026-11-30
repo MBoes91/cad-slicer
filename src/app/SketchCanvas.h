@@ -19,7 +19,7 @@ public:
     enum class Tool {
         Select, Line, Rectangle, Circle, Arc, Point, Polygon, Slot, SketchFillet, Dimension,
         Coincident, Horizontal, Vertical, Parallel, Perpendicular, Tangent, Equal, Fix, Midpoint,
-        Spline, Ellipse, Trim, Extend, Offset, Mirror, RectPattern, CircPattern
+        Spline, Ellipse, Trim, Extend, Offset, Mirror, RectPattern, CircPattern, Text
     };
 
     explicit SketchCanvas(QWidget* parent = nullptr);
@@ -160,6 +160,10 @@ private:
     Hit m_hover;
     Hit m_selected;
     int m_dragPoint = -1;
+    QPointF m_dragOffset;        // Text verschieben: Abstand Maus - Einfuegepunkt
+    bool editText(int entity, bool isNew);
+    double m_lastTextHeight = 5.0;
+    std::string m_lastTextFont = "Arial";
     int m_dragLabel = -1;
     bool m_panning = false;
     QPointF m_panStart;

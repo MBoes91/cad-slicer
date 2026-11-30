@@ -10,7 +10,7 @@
 
 namespace fw {
 
-enum class FeatureType { Sketch, Extrude, Revolve, Hole, Fillet, Chamfer, Pattern, Mirror, Shell, Import, Thread, WorkPlane, WorkAxis };
+enum class FeatureType { Sketch, Extrude, Revolve, Hole, Fillet, Chamfer, Pattern, Mirror, Shell, Import, Thread, WorkPlane, WorkAxis, Emboss };
 
 // Ein Zahlenwert eines Features, der als Modellparameter (fx) erscheint
 struct ParamSlot {

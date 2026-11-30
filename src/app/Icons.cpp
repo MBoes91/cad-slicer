@@ -1146,6 +1146,29 @@ void paint(Icon kind, QPainter& p)
         dot(p, {32, 60}, 3.2);
         break;
     }
+    case Icon::Text: {
+        // Grosses "A" als Skizzenumriss mit Einfuegepunkt unten links
+        QPainterPath a;
+        a.moveTo(8, 54); a.lineTo(27, 8); a.lineTo(37, 8); a.lineTo(56, 54); a.lineTo(46, 54);
+        a.lineTo(41.5, 42); a.lineTo(22.5, 42); a.lineTo(18, 54); a.closeSubpath();
+        a.moveTo(26, 33); a.lineTo(38, 33); a.lineTo(32, 17); a.closeSubpath();
+        p.setPen(QPen(kSketch, 2.2, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        p.setBrush(QColor(kSketchLight.red(), kSketchLight.green(), kSketchLight.blue(), 60));
+        p.drawPath(a);
+        p.setPen(QPen(kConstr, 1.3, Qt::DashLine));
+        p.drawLine(QPointF(4, 58), QPointF(60, 58));
+        vertex(p, {8, 58}, 3.0);
+        break;
+    }
+    case Icon::Emboss: {
+        // Platte mit erhabenem Buchstaben "T" (bernstein) obenauf
+        const Iso s{QPointF(30, 30), 1.0};
+        shadow(p, s(14, 14, -8) + QPointF(0, 5), 28, 9);
+        isoBox(p, s, -2, -2, -8, 32, 32, 7);
+        isoBox(p, s, 2, 3, -1, 24, 7, 8, kAmberTone, 1.4);
+        isoBox(p, s, 11, 10, -1, 7, 16, 8, kAmberTone, 1.4);
+        break;
+    }
     case Icon::Spline: {
         QPainterPath path(QPointF(8, 48));
         path.cubicTo(QPointF(16, 6), QPointF(30, 12), QPointF(34, 32));

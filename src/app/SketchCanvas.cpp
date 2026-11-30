@@ -10,6 +10,10 @@
 #include "app/PropertyPanel.h"
 #include "core/Expression.h"
 #include "core/SketchOps.h"
+#include "core/SketchText.h"
+#include <QCheckBox>
+#include <QComboBox>
+#include <QFontComboBox>
 #include <QDialogButtonBox>
 #include <QDoubleSpinBox>
 #include <QFormLayout>
@@ -112,6 +116,82 @@ bool patternDialog(QWidget* parent, bool circular, int& n1, double& s1, int& n2,
     return true;
 }
 
+// Textformat wie in Inventor: Text, Schrift, Hoehe, Drehung, Stil, Ausrichtung (mit Vorschau)
+bool textDialog(QWidget* parent, SkEntity& e, const std::function<void(const SkEntity&)>& preview)
+{
+    QDialog dlg(parent);
+    dlg.setWindowTitle(QString::fromUtf8("Textformat"));
+    auto* form = new QFormLayout(&dlg);
+    auto* text = new QLineEdit(QString::fromStdString(e.text));
+    text->setMinimumWidth(280);
+    auto* font = new QFontComboBox;
+    font->setCurrentFont(QFont(QString::fromStdString(e.font.empty() ? std::string("Arial") : e.font)));
+    auto* height = new QDoubleSpinBox;
+    height->setRange(0.5, 1000); height->setDecimals(2); height->setSuffix(" mm"); height->setValue(e.r);
+    height->setToolTip(QString::fromUtf8("Höhe der Großbuchstaben. Für den Druck mit 0,4-mm-Düse mindestens 4 mm."));
+    auto* angle = new QDoubleSpinBox;
+    angle->setRange(-360, 360); angle->setDecimals(1); angle->setSuffix(QString::fromUtf8(" °")); angle->setValue(e.angle);
+    auto* bold = new QCheckBox("Fett");
+    bold->setChecked(e.style & SkBold);
+    auto* italic = new QCheckBox("Kursiv");
+    italic->setChecked(e.style & SkItalic);
+    auto* styleRow = new QWidget;
+    auto* sl = new QHBoxLayout(styleRow);
+    sl->setContentsMargins(0, 0, 0, 0);
+    sl->addWidget(bold); sl->addWidget(italic); sl->addStretch();
+    auto* align = new QComboBox;
+    align->addItems({"Links", "Mittig", "Rechts"});
+    align->setCurrentIndex(std::clamp(e.align, 0, 2));
+    form->addRow("Text", text);
+    form->addRow("Schrift", font);
+    form->addRow(QString::fromUtf8("Höhe"), height);
+    form->addRow("Drehung", angle);
+    form->addRow("Stil", styleRow);
+    form->addRow(QString::fromUtf8("Ausrichtung"), align);
+    auto* hint = new QLabel(QString::fromUtf8("Erhaben oder vertieft wird der Text mit „Prägen“ im Bauteil."));
+    hint->setStyleSheet("color: gray");
+    form->addRow(hint);
+    auto* bb = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+    QObject::connect(bb, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
+    QObject::connect(bb, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+    form->addRow(bb);
+    const SkEntity original = e;
+    auto read = [&]() {
+        SkEntity n = e;
+        n.text = text->text().toStdString();
+        n.font = font->currentFont().family().toStdString();
+        n.r = height->value();
+        n.angle = angle->value();
+        n.style = (bold->isChecked() ? SkBold : 0) | (italic->isChecked() ? SkItalic : 0);
+        n.align = align->currentIndex();
+        return n;
+    };
+    auto live = [&]() { if (preview) preview(read()); };
+    QObject::connect(text, &QLineEdit::textChanged, &dlg, live);
+    QObject::connect(font, &QFontComboBox::currentFontChanged, &dlg, live);
+    QObject::connect(height, &QDoubleSpinBox::valueChanged, &dlg, live);
+    QObject::connect(angle, &QDoubleSpinBox::valueChanged, &dlg, live);
+    QObject::connect(bold, &QCheckBox::toggled, &dlg, live);
+    QObject::connect(italic, &QCheckBox::toggled, &dlg, live);
+    QObject::connect(align, &QComboBox::currentIndexChanged, &dlg, live);
+    text->selectAll();
+    text->setFocus();
+    if (dlg.exec() != QDialog::Accepted || text->text().trimmed().isEmpty()) {
+        if (preview) preview(original);
+        return false;
+    }
+    e = read();
+    return true;
+}
+
+// Umriss eines Textes als Rechteck (fuer Rahmenauswahl und Anzeige der Auswahl)
+std::vector<std::pair<double, double>> textBox(const SketchGeometry& g, const SkEntity& e)
+{
+    double b[4];
+    if (!textBounds(g, e, b)) return {};
+    return {{b[0], b[1]}, {b[2], b[1]}, {b[2], b[3]}, {b[0], b[3]}, {b[0], b[1]}};
+}
+
 double distToPolyline(const QPointF& screen, const std::vector<std::pair<double, double>>& poly,
                       const std::function<QPointF(double, double)>& toScreen)
 {
@@ -202,6 +282,8 @@ void SketchCanvas::fit()
             grow(c.x - e.r, c.y - e.r);
             grow(c.x + e.r, c.y + e.r);
         }
+        if (e.type == SkType::Text)
+            for (const auto& [x, y] : textBox(m_geo, e)) grow(x, y);
     }
     for (const auto& c : m_geo.constraints) {
         if (!isDimension(c.type) || !any) continue;
@@ -257,6 +339,13 @@ SketchCanvas::Hit SketchCanvas::hitTest(const QPointF& screen, bool pointsFirst)
         double d = 1e9;
         if (e.type == SkType::Line) {
             d = distToSegment(screen, toScreen(P[e.p0].x, P[e.p0].y), toScreen(P[e.p1].x, P[e.p1].y));
+        } else if (e.type == SkType::Text) {
+            // Innerhalb des Textrahmens zaehlt als Treffer
+            const auto box = textBox(m_geo, e);
+            if (box.size() == 5) {
+                const QRectF r = QRectF(toScreen(box[0].first, box[0].second), toScreen(box[2].first, box[2].second)).normalized();
+                if (r.adjusted(-3, -3, 3, 3).contains(screen)) d = 3.0;
+            }
         } else if (e.type == SkType::Ellipse || e.type == SkType::Spline) {
             d = distToPolyline(screen, entityPolyline(m_geo, static_cast<int>(i), 96), [this](double x, double y) { return toScreen(x, y); });
         } else {
@@ -704,7 +793,25 @@ void SketchCanvas::paintEvent(QPaintEvent*)
         else if (m_hover.kind == Hit::Entity && m_hover.index == static_cast<int>(i)) { col = kHoverColor; width += 1; }
         p.setPen(QPen(col, width, e.construction ? Qt::DashLine : Qt::SolidLine));
         p.setBrush(Qt::NoBrush);
-        if (e.type == SkType::Ellipse || e.type == SkType::Spline) {
+        if (e.type == SkType::Text) {
+            p.setPen(QPen(col, sel ? 1.8 : 1.3, e.construction ? Qt::DashLine : Qt::SolidLine));
+            const auto outl = textOutlines(m_geo, e);
+            for (const auto& pl : outl) {
+                QPolygonF poly;
+                for (const auto& [x, y] : pl) poly << toScreen(x, y);
+                p.drawPolyline(poly);
+            }
+            if (outl.empty()) {   // Schrift fehlt: wenigstens den Text anzeigen
+                p.setFont(font());
+                p.drawText(toScreen(P[e.p0].x, P[e.p0].y), QString::fromStdString(e.text));
+            }
+            if (sel || (m_hover.kind == Hit::Entity && m_hover.index == static_cast<int>(i))) {
+                QPolygonF box;
+                for (const auto& [x, y] : textBox(m_geo, e)) box << toScreen(x, y);
+                p.setPen(QPen(col, 1, Qt::DotLine));
+                p.drawPolyline(box);
+            }
+        } else if (e.type == SkType::Ellipse || e.type == SkType::Spline) {
             QPolygonF poly;
             for (const auto& [x, y] : entityPolyline(m_geo, static_cast<int>(i), 96)) poly << toScreen(x, y);
             p.drawPolyline(poly);
@@ -1077,7 +1184,15 @@ void SketchCanvas::mousePressEvent(QMouseEvent* e)
         }
         if (h.kind == Hit::None) { m_banding = true; m_bandStart = pos; }
         m_selected = h;
+        m_dragOffset = {};
         if (h.kind == Hit::Point && h.index > 0) m_dragPoint = h.index;
+        if (h.kind == Hit::Entity && !ctrl && m_geo.entities[static_cast<size_t>(h.index)].type == SkType::Text) {
+            // Text am Rahmen verschieben: Einfuegepunkt folgt der Maus mit festem Abstand
+            const int a = m_geo.entities[static_cast<size_t>(h.index)].p0;
+            const QPointF s = toSketch(pos);
+            m_dragOffset = QPointF(s.x() - m_geo.points[static_cast<size_t>(a)].x, s.y() - m_geo.points[static_cast<size_t>(a)].y);
+            if (a > 0) m_dragPoint = a;
+        }
         if (h.kind == Hit::Constraint) m_dragLabel = h.index;
         break;
     }
@@ -1280,6 +1395,16 @@ void SketchCanvas::mousePressEvent(QMouseEvent* e)
         const int p = pickOrCreatePoint(pos);
         if (p > 0) m_geo.points[static_cast<size_t>(p)].center = true;
         resolve();
+        break;
+    }
+    case Tool::Text: {
+        if (h.kind == Hit::Entity && m_geo.entities[static_cast<size_t>(h.index)].type == SkType::Text) {
+            editText(h.index, false);
+            break;
+        }
+        const int p = pickOrCreatePoint(pos);
+        const int t = m_geo.addText(p, "Text", m_lastTextHeight, m_lastTextFont);
+        editText(t, true);
         break;
     }
     case Tool::Dimension:
@@ -1858,7 +1983,7 @@ void SketchCanvas::mouseMoveEvent(QMouseEvent* e)
         m_center -= QPointF(d.x() / m_scale, -d.y() / m_scale);
         m_panStart = pos;
     } else if (m_dragPoint > 0) {
-        const QPointF s = toSketch(pos);
+        const QPointF s = toSketch(pos) - m_dragOffset;
         m_lastSolve = m_geo.drag(m_dragPoint, s.x(), s.y());
         updateStatus();
     } else if (m_dragLabel >= 0) {
@@ -1884,7 +2009,8 @@ void SketchCanvas::mouseReleaseEvent(QMouseEvent* e)
             const QRectF band = QRectF(m_bandStart, e->position()).normalized();
             if (band.width() > 4 || band.height() > 4) {
                 for (size_t i = 0; i < m_geo.entities.size(); ++i) {
-                    const auto poly = entityPolyline(m_geo, static_cast<int>(i), 32);
+                    const auto& en = m_geo.entities[i];
+                    const auto poly = en.type == SkType::Text ? textBox(m_geo, en) : entityPolyline(m_geo, static_cast<int>(i), 32);
                     const bool inside = !poly.empty() && std::all_of(poly.begin(), poly.end(), [&](const std::pair<double, double>& q) {
                         return band.contains(toScreen(q.first, q.second)); });
                     if (inside) m_multi.insert(static_cast<int>(i));
@@ -1908,6 +2034,31 @@ void SketchCanvas::mouseDoubleClickEvent(QMouseEvent* e)
     }
     const Hit h = hitTest(e->position());
     if (h.kind == Hit::Constraint) editDimension(h.index);
+    else if (h.kind == Hit::Entity && m_geo.entities[static_cast<size_t>(h.index)].type == SkType::Text) {
+        m_dragPoint = -1;
+        editText(h.index, false);
+    }
+}
+
+bool SketchCanvas::editText(int entity, bool isNew)
+{
+    SkEntity e = m_geo.entities[static_cast<size_t>(entity)];
+    const bool ok = textDialog(this, e, [this, entity](const SkEntity& v) {
+        m_geo.entities[static_cast<size_t>(entity)] = v;
+        update();
+    });
+    if (!ok) {
+        if (isNew) m_geo.removeEntity(entity);
+        update();
+        return false;
+    }
+    m_geo.entities[static_cast<size_t>(entity)] = e;
+    m_lastTextHeight = e.r;
+    m_lastTextFont = e.font;
+    resolve();
+    updateStatus();
+    update();
+    return true;
 }
 
 void SketchCanvas::editDimension(int index)
@@ -1995,6 +2146,7 @@ void SketchCanvas::keyPressEvent(QKeyEvent* e)
     case Qt::Key_D: setTool(Tool::Dimension); return;
     case Qt::Key_X: setTool(Tool::Trim); return;
     case Qt::Key_O: setTool(Tool::Offset); return;
+    case Qt::Key_T: setTool(Tool::Text); return;
     default: QWidget::keyPressEvent(e);
     }
 }
@@ -2080,6 +2232,7 @@ void SketchCanvas::updateStatus()
                                                   : QString::fromUtf8("Langloch: Breite festlegen"); break;
     case Tool::SketchFillet: hint = QString::fromUtf8("Rundung: Ecke zwischen zwei Linien anklicken"); break;
     case Tool::Point: hint = QString::fromUtf8("Punkt: Bohrungsmitte klicken (Esc beendet)"); break;
+    case Tool::Text: hint = QString::fromUtf8("Text: Einfügepunkt klicken (unten links) · vorhandenen Text anklicken zum Bearbeiten"); break;
     case Tool::Spline: hint = m_pending.empty() ? QString::fromUtf8("Spline: ersten Punkt klicken")
                            : QString::fromUtf8("Spline: weitere Punkte klicken · Doppelklick, Enter oder Rechtsklick beendet · Klick auf den ersten Punkt schließt"); break;
     case Tool::Ellipse: hint = m_pending.empty() ? QString::fromUtf8("Ellipse: Mittelpunkt klicken")

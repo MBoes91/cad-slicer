@@ -6,6 +6,8 @@
 #include "core/Thread.h"
 #include "core/WorkFeatures.h"
 #include "core/SketchOps.h"
+#include "core/SketchText.h"
+#include "core/Emboss.h"
 #include <BRepPrimAPI_MakeCylinder.hxx>
 #include <BRepAlgoAPI_Fuse.hxx>
 #include <BRepAlgoAPI_Cut.hxx>
@@ -874,6 +876,79 @@ void testParameters()
     CHECK(doc.errorMessage().find("Zirkelbezug") != std::string::npos);
 }
 
+static double faceArea(const TopoDS_Shape& s)
+{
+    GProp_GProps p;
+    BRepGProp::SurfaceProperties(s, p);
+    return p.Mass();
+}
+
+static void testEmboss()
+{
+    // Platte 60 x 20 x 5, Text "FW" auf der Deckflaeche
+    fw::PartDocument doc;
+    auto sk = std::make_shared<fw::Sketch>("Skizze1", fw::SketchPlane::XY);
+    sk->addRectangle(0, 0, 60, 20);
+    doc.addFeature(sk);
+    doc.addFeature(std::make_shared<fw::ExtrudeFeature>("Extrusion1", sk, 5.0));
+    auto ts = std::make_shared<fw::Sketch>("Skizze2", fw::SketchPlane::XY, 5.0);
+    auto& g = ts->geometry();
+    const int t = g.addText(g.addPoint(5, 5), "FW; a=b", 8.0);
+    doc.addFeature(ts);
+    CHECK(ts->hasText());
+
+    // Versalhoehe wie eingestellt, Text faengt am Einfuegepunkt an
+    double box[4];
+    CHECK(fw::textBounds(g, g.entities[static_cast<size_t>(t)], box));
+    std::printf("Text: %.2f %.2f %.2f %.2f\n", box[0], box[1], box[2], box[3]);
+    CHECK(box[0] > 4.5 && box[0] < 6.5 && std::abs(box[1] - 5) < 2.5 && box[2] > 30 && box[2] < 58);
+    const double area = faceArea(ts->profile());
+    CHECK(area > 20 && area < 25 * 8);
+
+    const double plate = 60.0 * 20 * 5;
+    auto em = std::make_shared<fw::EmbossFeature>("Praegung1", ts);
+    em->depth = 1.0;
+    doc.addFeature(em);
+    CHECK(doc.recompute());
+    CHECK(std::abs(volume(doc.body()) - (plate + area)) < 0.5);
+    CHECK(em->lastDirection().IsEqual(gp::DZ(), 1e-9));
+    Bnd_Box bb;
+    BRepBndLib::Add(doc.body(), bb);
+    double x0, y0, z0, x1, y1, z1;
+    bb.Get(x0, y0, z0, x1, y1, z1);
+    CHECK(std::abs(z1 - 6) < 0.1);
+
+    em->mode = fw::EmbossFeature::Mode::Engrave;
+    CHECK(doc.recompute());
+    CHECK(std::abs(volume(doc.body()) - (plate - area)) < 0.5);
+    CHECK(em->lastDirection().IsEqual(-gp::DZ(), 1e-9));
+
+    // Gedreht um 90 Grad: Text steht senkrecht
+    g.entities[static_cast<size_t>(t)].angle = 90;
+    CHECK(fw::textBounds(g, g.entities[static_cast<size_t>(t)], box));
+    CHECK(box[2] - box[0] < box[3] - box[1]);
+    g.entities[static_cast<size_t>(t)].angle = 0;
+
+    // Text zusammen mit Rechteck: Buchstaben werden ausgespart (Schablone)
+    auto st = std::make_shared<fw::Sketch>("Skizze3", fw::SketchPlane::XY);
+    st->addRectangle(0, 30, 60, 20);
+    st->geometry().addText(st->geometry().addPoint(5, 35), "FW; a=b", 8.0);
+    CHECK(std::abs(faceArea(st->profile()) - (1200 - area)) < 0.5);
+
+    // Datei: Text, Schrift und Praegung bleiben erhalten
+    const std::string text = doc.toText();
+    fw::PartDocument copy;
+    std::string err;
+    CHECK(copy.fromText(text, &err));
+    CHECK(copy.toText() == text);
+    auto s2 = std::dynamic_pointer_cast<fw::Sketch>(copy.features()[2]);
+    CHECK(s2 && s2->geometry().entities.back().text == "FW; a=b" && s2->geometry().entities.back().font == "Arial");
+    auto e2 = std::dynamic_pointer_cast<fw::EmbossFeature>(copy.features()[3]);
+    CHECK(e2 && e2->mode == fw::EmbossFeature::Mode::Engrave && e2->sketch == s2);
+    CHECK(copy.recompute());
+    CHECK(std::abs(volume(copy.body()) - (plate - area)) < 0.5);
+}
+
 static void testWorkFeatures()
 {
     using fw::GeomRef;
@@ -986,12 +1061,6 @@ static void testWorkFeatures()
     CHECK(std::abs(volume(copy.body()) - v2) < 2.0);
 }
 
-static double faceArea(const TopoDS_Shape& s)
-{
-    GProp_GProps p;
-    BRepGProp::SurfaceProperties(s, p);
-    return p.Mass();
-}
 
 static void testSketchTools()
 {
@@ -1113,6 +1182,7 @@ int main()
     testSupports();
     testProfilesAndEvents();
     testSketchTools();
+    testEmboss();
     testWorkFeatures();
     testThread();
     testPlacement();

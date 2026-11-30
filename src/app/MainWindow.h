@@ -95,6 +95,7 @@ private:
     void cmdMirror();
     void cmdShell();
     void cmdThread();
+    void cmdEmboss();
     // Arbeitselemente
     void cmdWorkPlane(int kind);
     void cmdWorkAxis(int kind);

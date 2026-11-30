@@ -1,6 +1,7 @@
 #include "core/Sketch.h"
 #include "core/WorkFeatures.h"
 #include "core/SketchOps.h"
+#include "core/SketchText.h"
 
 #include <GeomAPI.hxx>
 #include <Geom_Curve.hxx>
@@ -142,6 +143,27 @@ bool Sketch::isEmpty() const
                         [](const SkEntity& e) { return !e.construction; });
 }
 
+bool Sketch::hasText() const
+{
+    return std::any_of(m_geo.entities.begin(), m_geo.entities.end(),
+                       [](const SkEntity& e) { return e.type == SkType::Text && !e.construction; });
+}
+
+TopoDS_Shape Sketch::textProfile() const
+{
+    TopoDS_Compound comp;
+    BRep_Builder b;
+    b.MakeCompound(comp);
+    bool any = false;
+    const gp_Ax3 ax = plane();
+    for (const auto& e : m_geo.entities) {
+        if (e.type != SkType::Text || e.construction) continue;
+        b.Add(comp, textFaces(m_geo, e, ax));
+        any = true;
+    }
+    return any ? TopoDS_Shape(comp) : TopoDS_Shape();
+}
+
 namespace {
 
 gp_Pnt toWorld(const gp_Ax3& ax, double u, double v)
@@ -176,6 +198,8 @@ TopoDS_Edge makeEdge(const gp_Ax3& ax, const SketchGeometry& g, const SkEntity& 
         if (reversed) edge.Reverse();
         return edge;
     }
+    case SkType::Text:
+        throw std::runtime_error("Text hat keine Kante");
     case SkType::Ellipse:
     case SkType::Spline: {
         Handle(Geom_Curve) c = GeomAPI::To3d(entityCurve2d(g, e), gp_Pln(ax));
@@ -191,13 +215,22 @@ TopoDS_Edge makeEdge(const gp_Ax3& ax, const SketchGeometry& g, const SkEntity& 
 
 std::vector<Sketch::Region> Sketch::regions() const
 {
+    std::vector<Region> out = curveRegions();
+    const TopoDS_Shape text = textProfile();
+    if (!text.IsNull())
+        for (TopExp_Explorer ex(text, TopAbs_FACE); ex.More(); ex.Next()) out.push_back({TopoDS::Face(ex.Current()), 1});
+    return out;
+}
+
+std::vector<Sketch::Region> Sketch::curveRegions() const
+{
     const gp_Ax3 ax = plane();
     const gp_Pln pln(ax);
     // 1. Alle Kanten gegenseitig an Schnittpunkten teilen
     BOPAlgo_Builder gf;
     int n = 0;
     for (const auto& e : m_geo.entities) {
-        if (e.construction) continue;
+        if (e.construction || e.type == SkType::Text) continue;
         try { gf.AddArgument(makeEdge(ax, m_geo, e)); ++n; } catch (...) {}
     }
     if (n == 0) return {};
@@ -343,12 +376,31 @@ TopoDS_Shape Sketch::profile(const std::vector<gp_Pnt>& picks) const
         if (chosen.empty()) throw std::runtime_error("Gewaehlte Profilbereiche nicht mehr vorhanden");
         return fuseFaces(chosen);
     }
+    const TopoDS_Shape text = textProfile();
+    if (text.IsNull()) return curveProfile();
+    TopoDS_Shape base;
+    try {
+        base = curveProfile();
+    } catch (const std::exception&) {
+        return text;   // nur Text (oder keine geschlossene Kontur daneben)
+    }
+    // Text in einer Kontur wird ausgespart, ausserhalb kommt er hinzu (wie ineinanderliegende Konturen)
+    TopoDS_Compound comp;
+    BRep_Builder b;
+    b.MakeCompound(comp);
+    b.Add(comp, BRepAlgoAPI_Cut(base, text).Shape());
+    b.Add(comp, BRepAlgoAPI_Cut(text, base).Shape());
+    return comp;
+}
+
+TopoDS_Shape Sketch::curveProfile() const
+{
     try {
         return simpleProfile();
     } catch (const std::exception&) {
         // Verzweigte oder offene Konturen: Bereiche bilden wie in Inventor
         std::vector<TopoDS_Face> chosen;
-        for (const auto& r : regions())
+        for (const auto& r : curveRegions())
             if (r.level % 2 == 1) chosen.push_back(r.face);
         if (chosen.empty()) throw std::runtime_error("Skizze enthaelt kein geschlossenes Profil");
         return fuseFaces(chosen);
@@ -378,7 +430,7 @@ TopoDS_Shape Sketch::simpleProfile() const
     std::vector<Edge> edges;
     for (size_t i = 0; i < g.entities.size(); ++i) {
         const auto& e = g.entities[i];
-        if (e.construction) continue;
+        if (e.construction || e.type == SkType::Text) continue;
         if (e.type == SkType::Circle || e.type == SkType::Ellipse || (e.type == SkType::Spline && e.p0 == e.p1)) {
             wires.push_back(BRepBuilderAPI_MakeWire(makeEdge(ax, g, e)));
         } else {
@@ -472,6 +524,13 @@ TopoDS_Shape Sketch::wireframe() const
     b.MakeCompound(comp);
     for (const auto& e : m_geo.entities) {
         if (e.construction) continue;
+        if (e.type == SkType::Text) {
+            try {
+                const TopoDS_Shape t = textFaces(m_geo, e, ax);
+                for (TopExp_Explorer ex(t, TopAbs_EDGE); ex.More(); ex.Next()) b.Add(comp, ex.Current());
+            } catch (...) {}
+            continue;
+        }
         try { b.Add(comp, makeEdge(ax, m_geo, e)); } catch (...) {}
     }
     // Mittelpunkte als kleines Kreuz

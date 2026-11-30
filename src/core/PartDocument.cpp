@@ -6,6 +6,7 @@
 
 #include "core/Expression.h"
 #include "core/Thread.h"
+#include "core/Emboss.h"
 #include "core/WorkFeatures.h"
 
 #include <algorithm>
@@ -282,6 +283,10 @@ void writeModifyFeature(std::ostream& o, const FeaturePtr& f, bool embedImports)
           << ";family=" << static_cast<int>(th->family) << ";size=" << esc(th->size)
           << ";pitch=" << th->pitch << ";len=" << th->length << ";off=" << th->offset << ";flip=" << (th->flipStart ? 1 : 0)
           << ";left=" << (th->leftHand ? 1 : 0) << ";mode=" << static_cast<int>(th->mode) << ";c=" << th->clearance;
+    } else if (auto em = std::dynamic_pointer_cast<EmbossFeature>(f)) {
+        o << "emboss = " << safeName(f->name()) << ";sketch=" << safeName(em->sketch->name())
+          << ";mode=" << static_cast<int>(em->mode) << ";flip=" << (em->flip ? 1 : 0);
+        if (!em->picks.empty()) o << ";regions=" << pointList(em->picks);
     } else if (auto m = std::dynamic_pointer_cast<MirrorFeature>(f)) {
         o << "mirror = " << safeName(f->name()) << ";plane=" << m->plane << ";features=" << featureList(m->sources);
         if (m->workPlane) o << ";wp=" << safeName(m->workPlane->name());
@@ -369,10 +374,12 @@ std::string PartDocument::toText(bool embedImports) const
             for (const auto& e : g.entities) {
                 o << "ent = " << static_cast<int>(e.type) << ';' << e.p0 << ';' << e.p1 << ';' << e.p2 << ';'
                   << e.r << ';' << (e.construction ? 1 : 0);
-                if (!e.pts.empty()) {
+                if (!e.pts.empty() || e.type == SkType::Text) {
                     o << ';';
                     for (size_t k = 0; k < e.pts.size(); ++k) o << (k ? "," : "") << e.pts[k];
                 }
+                if (e.type == SkType::Text)
+                    o << ';' << esc(e.text) << ';' << esc(e.font) << ';' << e.angle << ';' << e.style << ';' << e.align;
                 o << '\n';
             }
             for (const auto& c : g.constraints) {
@@ -503,6 +510,14 @@ bool PartDocument::fromText(const std::string& text, std::string* error)
                             if (pi < 0 || pi >= static_cast<int>(g.points.size())) throw std::invalid_argument("Punktindex ungültig");
                             e.pts.push_back(pi);
                         }
+                    if (e.type == SkType::Text) {
+                        if (parts.size() < 11) throw std::invalid_argument("Skizzentext unvollstaendig");
+                        e.text = unesc(parts[7]);
+                        e.font = unesc(parts[8]);
+                        e.angle = num(parts[9]);
+                        e.style = idx(10);
+                        e.align = parts.size() > 11 ? idx(11) : 0;
+                    }
                     for (int pi : {e.p0, e.p1, e.p2})
                         if (pi >= static_cast<int>(g.points.size())) throw std::invalid_argument("Punktindex ungültig");
                     g.entities.push_back(e);
@@ -567,7 +582,7 @@ bool PartDocument::fromText(const std::string& text, std::string* error)
                 }
                 features.push_back(f);
                 featuresByName[f->name()] = f;
-            } else if (key == "hole" || key == "fillet" || key == "chamfer" || key == "pattern" || key == "mirror" || key == "shell" || key == "import" || key == "thread" || key == "workplane" || key == "workaxis") {
+            } else if (key == "hole" || key == "fillet" || key == "chamfer" || key == "pattern" || key == "mirror" || key == "shell" || key == "import" || key == "thread" || key == "workplane" || key == "workaxis" || key == "emboss") {
                 const auto a = attrs(parts);
                 auto get = [&](const char* k, double def) { return a.count(k) ? num(a.at(k)) : def; };
                 auto flag = [&](const char* k) { return a.count(k) && a.at(k) == "1"; };
@@ -675,6 +690,20 @@ bool PartDocument::fromText(const std::string& text, std::string* error)
                     TopoDS_Shape shape = a.count("data") ? shapeFromString(a.at("data")) : ImportFeature::cached(id);
                     if (shape.IsNull()) throw std::invalid_argument("Importierter Koerper fehlt oder ist beschaedigt");
                     f = std::make_shared<ImportFeature>(parts.at(0), shape, a.count("source") ? unesc(a.at("source")) : "", id);
+                } else if (key == "emboss") {
+                    auto it = sketchesByName.find(need(a, "sketch"));
+                    if (it == sketchesByName.end()) throw std::invalid_argument("Unbekannte Skizze: " + need(a, "sketch"));
+                    auto em = std::make_shared<EmbossFeature>(parts.at(0), it->second);
+                    em->mode = static_cast<EmbossFeature::Mode>(std::clamp(static_cast<int>(get("mode", 0)), 0, 2));
+                    em->flip = flag("flip");
+                    if (a.count("regions"))
+                        for (const auto& pt : split(a.at("regions"), '/')) {
+                            if (pt.empty()) continue;
+                            const auto v = split(pt, ',');
+                            if (v.size() != 3) throw std::invalid_argument("Ungueltiger Profilbereich");
+                            em->picks.emplace_back(num(v[0]), num(v[1]), num(v[2]));
+                        }
+                    f = em;
                 } else if (key == "thread") {
                     auto th = std::make_shared<ThreadFeature>(parts.at(0));
                     if (a.count("faces"))
