@@ -179,18 +179,18 @@ void addLoops(std::vector<ToolPath>& out, const Paths& paths, PathType type)
 
 struct Cancelled {};
 
-gp_Vec bedPlacement(const TopoDS_Shape& body, const PrinterProfile& pp)
+gp_Vec bedPlacement(const TopoDS_Shape& body, const PrinterProfile& pp, double offX, double offY)
 {
     Bnd_Box box;
     BRepBndLib::Add(body, box);
     if (box.IsVoid()) return {};
     double x0, y0, z0, x1, y1, z1;
     box.Get(x0, y0, z0, x1, y1, z1);
-    return gp_Vec(pp.bedX / 2 - (x0 + x1) / 2, pp.bedY / 2 - (y0 + y1) / 2, -z0);
+    return gp_Vec(pp.bedX / 2 + offX - (x0 + x1) / 2, pp.bedY / 2 + offY - (y0 + y1) / 2, -z0);
 }
 
 SliceResult slice(const TopoDS_Shape& bodyIn, const PrinterProfile& pp, const ProgressFn& progress,
-                  const std::vector<PrintModifier>& modifiers)
+                  const std::vector<PrintModifier>& modifiers, double offX, double offY)
 {
     SliceResult res;
     auto report = [&](double f) {
@@ -213,8 +213,17 @@ SliceResult slice(const TopoDS_Shape& bodyIn, const PrinterProfile& pp, const Pr
             res.error = s.str();
             return res;
         }
+        {
+            // Verschobenes Teil muss mitsamt Rand auf dem Bett bleiben
+            const double cx = pp.bedX / 2 + offX, cy = pp.bedY / 2 + offY;
+            if (cx - res.sizeX / 2 < margin - 1e-6 || cx + res.sizeX / 2 > pp.bedX - margin + 1e-6
+                || cy - res.sizeY / 2 < margin - 1e-6 || cy + res.sizeY / 2 > pp.bedY - margin + 1e-6) {
+                res.error = "Teil ragt an dieser Position ueber den Rand des Druckbetts";
+                return res;
+            }
+        }
         gp_Trsf move;
-        const gp_Vec shift(pp.bedX / 2 - (x0 + x1) / 2, pp.bedY / 2 - (y0 + y1) / 2, -z0);
+        const gp_Vec shift(pp.bedX / 2 + offX - (x0 + x1) / 2, pp.bedY / 2 + offY - (y0 + y1) / 2, -z0);
         move.SetTranslation(shift);
 
         // Grundriss eines Modifikators in Hoehe z (Bettkoordinaten); leer, wenn ausserhalb

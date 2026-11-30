@@ -2,6 +2,9 @@
 #include <BRepPrimAPI_MakeBox.hxx>
 #include "core/Expression.h"
 #include "core/PartDocument.h"
+#include "core/PrintPlacement.h"
+#include <BRepBndLib.hxx>
+#include <Bnd_Box.hxx>
 #include "slicer/Settings.h"
 #include "slicer/Slicer.h"
 
@@ -166,6 +169,75 @@ static void testSplit()
     fw::PartDocument doc2;
     CHECK(doc2.fromText(doc.toText()));
     CHECK(doc2.splitPlan().cuts.size() == 1 && doc2.splitPlan().connector == fw::SplitConnector::Screw);
+}
+
+static void bbox(const TopoDS_Shape& s, double& x0, double& y0, double& z0, double& x1, double& y1, double& z1)
+{
+    Bnd_Box b;
+    BRepBndLib::Add(s, b, false);
+    b.SetGap(0);
+    b.Get(x0, y0, z0, x1, y1, z1);
+}
+
+static void testPlacement()
+{
+    // 10 x 20 x 40 Quader: hochkant
+    const TopoDS_Shape box = BRepPrimAPI_MakeBox(10, 20, 40).Shape();
+    fw::PrintPlacement p;
+    CHECK(p.isDefault());
+    // Flaeche mit Normale +X aufs Bett: X-Ausdehnung wird zur Hoehe
+    p = fw::layFlat(p, gp_Dir(1, 0, 0));
+    double x0, y0, z0, x1, y1, z1;
+    bbox(fw::placeForPrint(box, p), x0, y0, z0, x1, y1, z1);
+    CHECK(std::abs((z1 - z0) - 10) < 1e-3);
+    CHECK(std::abs((x1 - x0) - 40) < 1e-3);
+    // Normale +X zeigt danach nach unten
+    gp_Vec n(1, 0, 0);
+    n.Transform(fw::placementRotation(p, box));
+    CHECK(n.Z() < -0.999);
+    // 90 Grad um Z dazu: Y- und X-Ausdehnung tauschen
+    p = fw::rotateBy(p, 2, 90);
+    bbox(fw::placeForPrint(box, p), x0, y0, z0, x1, y1, z1);
+    CHECK(std::abs((y1 - y0) - 40) < 1e-3 && std::abs((z1 - z0) - 10) < 1e-3);
+
+    // Textform
+    p.x = 12.5; p.y = -30;
+    int key = 0;
+    fw::PrintPlacement q;
+    CHECK(fw::placementFromText(fw::placementToText(3, p), key, q));
+    CHECK(key == 3 && std::abs(q.rx - p.rx) < 1e-9 && std::abs(q.rz - p.rz) < 1e-9 && q.x == 12.5 && q.y == -30);
+
+    // Im Dokument gespeichert
+    fw::PartDocument doc;
+    doc.setPlacement(-1, p);
+    doc.setPlacement(1, fw::PrintPlacement{});   // Standard wird nicht gespeichert
+    fw::PartDocument doc2;
+    CHECK(doc2.fromText(doc.toText()));
+    CHECK(std::abs(doc2.placement(-1).y + 30) < 1e-9 && doc2.placement(1).isDefault());
+
+    // Slicen mit Verschiebung: Druckbewegungen um +40 mm in X verschoben
+    fw::PrinterProfile pp;
+    const TopoDS_Shape small = BRepPrimAPI_MakeBox(20, 20, 2).Shape();
+    auto minX = [](const std::string& g) {
+        std::istringstream in(g);
+        std::string line;
+        double m = 1e9;
+        bool layers = false;
+        while (std::getline(in, line)) {
+            if (line.rfind(";LAYER:", 0) == 0) layers = true;
+            if (!layers || line.rfind("G1", 0) != 0 || line.find(" E") == std::string::npos) continue;
+            const auto px = line.find(" X");
+            if (px != std::string::npos) m = std::min(m, std::stod(line.substr(px + 2)));
+        }
+        return m;
+    };
+    auto a = fw::slice(small, pp);
+    auto b = fw::slice(small, pp, {}, {}, 40, 0);
+    CHECK(a.ok && b.ok);
+    if (a.ok && b.ok) CHECK(std::abs(minX(b.gcode) - minX(a.gcode) - 40) < 0.5);
+    // Ueber den Rand geschoben: Fehler
+    auto c = fw::slice(small, pp, {}, {}, 105, 0);
+    CHECK(!c.ok);
 }
 
 static void testRevolve()
@@ -757,6 +829,7 @@ int main()
     testCancel();
     testSupports();
     testProfilesAndEvents();
+    testPlacement();
     testSplit();
     testBranchedProfile();
     testTangentArc();

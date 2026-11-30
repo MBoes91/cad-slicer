@@ -269,6 +269,18 @@ void writeModifyFeature(std::ostream& o, const FeaturePtr& f, bool embedImports)
 
 } // namespace
 
+PrintPlacement PartDocument::placement(int key) const
+{
+    auto it = m_placements.find(key);
+    return it == m_placements.end() ? PrintPlacement{} : it->second;
+}
+
+void PartDocument::setPlacement(int key, const PrintPlacement& p)
+{
+    if (p.isDefault()) m_placements.erase(key);
+    else m_placements[key] = p;
+}
+
 const char* modifierRoleName(PrintModifier::Role r)
 {
     switch (r) {
@@ -285,6 +297,7 @@ void PartDocument::clear(std::string name)
     m_features.clear();
     m_modifiers.clear();
     m_split = SplitPlan{};
+    m_placements.clear();
     m_userParams.clear();
     m_endOfPart = -1;
     m_body.Nullify();
@@ -348,6 +361,8 @@ std::string PartDocument::toText(bool embedImports) const
           << ";c=" << m.cx << ',' << m.cy << ',' << m.cz << ";s=" << m.sx << ',' << m.sy << ',' << m.sz
           << ";infill=" << m.infillDensity << ";pattern=" << m.infillPattern << '\n';
     if (!m_split.empty()) o << "split = " << splitToText(m_split) << '\n';
+    for (const auto& [key, pl] : m_placements)
+        if (!pl.isDefault()) o << "placement = " << placementToText(key, pl) << '\n';
     for (const auto& u : m_userParams)
         o << "uparam = " << u.name << ";expr=" << esc(u.expr) << ";comment=" << esc(u.comment) << '\n';
     if (m_endOfPart >= 0 && m_endOfPart < static_cast<int>(m_features.size())) o << "endofpart = " << m_endOfPart << '\n';
@@ -362,6 +377,7 @@ bool PartDocument::fromText(const std::string& text, std::string* error)
     std::map<std::string, FeaturePtr> featuresByName;
     std::vector<PrintModifier> modifiers;
     SplitPlan splitPlan;
+    std::map<int, PrintPlacement> placements;
     SketchPtr current;
     int endOfPart = -1;
     std::vector<UserParameter> userParams;
@@ -391,6 +407,11 @@ bool PartDocument::fromText(const std::string& text, std::string* error)
                 u.expr = unesc(need(a, "expr"));
                 if (a.count("comment")) u.comment = unesc(a.at("comment"));
                 userParams.push_back(u);
+            } else if (key == "placement") {
+                int k = -1;
+                PrintPlacement pl;
+                if (!placementFromText(val, k, pl)) throw std::invalid_argument("Ungueltige Drucklage");
+                placements[k] = pl;
             } else if (key == "split") {
                 if (!splitFromText(val, splitPlan)) throw std::invalid_argument("Ungueltige Aufteilung");
             } else if (key == "endofpart") {
@@ -587,6 +608,7 @@ bool PartDocument::fromText(const std::string& text, std::string* error)
     m_features = std::move(features);
     m_modifiers = std::move(modifiers);
     m_split = splitPlan;
+    m_placements = placements;
     setEndOfPart(endOfPart);
     m_userParams = std::move(userParams);
     return true;

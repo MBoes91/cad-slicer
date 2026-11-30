@@ -46,10 +46,11 @@ struct SliceResult {
 // Das Teil wird mittig auf das Druckbett gestellt (tiefster Punkt auf Z=0).
 // progress(0..1) wird regelmaessig aufgerufen; gibt sie false zurueck, wird abgebrochen.
 using ProgressFn = std::function<bool(double)>;
+// offsetX/offsetY: Verschiebung der Teilmitte gegenueber der Bettmitte (mm).
 SliceResult slice(const TopoDS_Shape& body, const PrinterProfile& profile, const ProgressFn& progress = {},
-                  const std::vector<PrintModifier>& modifiers = {});
+                  const std::vector<PrintModifier>& modifiers = {}, double offsetX = 0, double offsetY = 0);
 
 // Verschiebung, mit der der Slicer das Teil auf das Bett stellt (mittig, Unterseite auf Z=0).
-gp_Vec bedPlacement(const TopoDS_Shape& body, const PrinterProfile& profile);
+gp_Vec bedPlacement(const TopoDS_Shape& body, const PrinterProfile& profile, double offsetX = 0, double offsetY = 0);
 
 } // namespace fw

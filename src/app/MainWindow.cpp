@@ -7,6 +7,7 @@
 #include "app/SketchCanvas.h"
 #include "app/ToolpathPreview.h"
 #include "slicer/Settings.h"
+#include "core/PrintPlacement.h"
 
 #include <BRepBuilderAPI_MakePolygon.hxx>
 #include <BRepPrimAPI_MakeBox.hxx>
@@ -87,7 +88,7 @@ namespace {
 enum class Icon { Line, Arc, Dim, Finish, Cancel, Construction, Select, Pause, Sketch, Extrude, Revolve, Hole, Export, Home, Fit, Top, Front, Right, Slice, Save, Settings, Preview, Rect, Circle,
                   Pan, Zoom, Orbit, PrevView, NewDoc, OpenDoc, Disk, Measure, Update, PrintEnv, Shaded, Edges, Wire, Persp, EndOfPart, Close,
                   Fillet, Chamfer, RectPattern, CircPattern, Mirror, Point, Shell, Polygon, Slot, SketchFillet,
-                  Rect3, RectCenter, Rect3Center, CircleTangent, Arc3, ArcTangent, PolygonOut, Split, SaveAll };
+                  Rect3, RectCenter, Rect3Center, CircleTangent, Arc3, ArcTangent, PolygonOut, Split, SaveAll, Place, LayFlat };
 
 QIcon makeIcon(Icon kind)
 {
@@ -328,6 +329,29 @@ QIcon makeIcon(Icon kind)
         p.setPen(QPen(dark, 2)); p.setBrush(Qt::white);
         p.drawEllipse(QPointF(28, 33), 3, 3); p.drawEllipse(QPointF(36, 33), 3, 3);
         break;
+    case Icon::Place: {
+        // Druckbett schraeg von oben, Teil darauf, Drehpfeil
+        p.setPen(QPen(dark, 2)); p.setBrush(QColor(70, 76, 86));
+        p.drawPolygon(QPolygonF({{4, 50}, {20, 38}, {60, 38}, {44, 50}}));
+        p.setBrush(QColor(120, 160, 215));
+        p.drawRect(22, 24, 18, 18);
+        p.setPen(QPen(orange, 3)); p.setBrush(Qt::NoBrush);
+        p.drawArc(QRectF(14, 6, 34, 22), 20 * 16, 140 * 16);
+        p.setPen(Qt::NoPen); p.setBrush(orange);
+        p.drawPolygon(QPolygonF({{46, 8}, {50, 18}, {40, 16}}));
+        break;
+    }
+    case Icon::LayFlat: {
+        p.setPen(QPen(dark, 2)); p.setBrush(QColor(70, 76, 86));
+        p.drawPolygon(QPolygonF({{4, 56}, {20, 46}, {60, 46}, {44, 56}}));
+        p.setBrush(QColor(120, 160, 215));
+        p.drawRect(20, 8, 24, 20);
+        p.setBrush(orange); p.drawRect(20, 24, 24, 4);
+        p.setPen(QPen(orange, 3)); p.drawLine(32, 30, 32, 42);
+        p.setPen(Qt::NoPen); p.setBrush(orange);
+        p.drawPolygon(QPolygonF({{26, 38}, {38, 38}, {32, 45}}));
+        break;
+    }
     case Icon::SaveAll:
         p.setPen(QPen(dark, 2)); p.setBrush(QColor(80, 120, 190));
         p.drawRect(18, 6, 36, 36);
@@ -750,6 +774,7 @@ void MainWindow::enterPrintEnvironment()
 void MainWindow::exitPrintEnvironment()
 {
     if (!m_inPrintEnv) return;
+    if (m_placeMode) endPlacement(false);
     m_inPrintEnv = false;
     if (m_printPreview) setPrintPreview(false);
     setPageShown(m_printPage, false);
@@ -1093,9 +1118,10 @@ void MainWindow::buildRibbon()
     });
 
     m_layerSlider = new QSlider(Qt::Horizontal);
-    m_layerSlider->setMinimumWidth(220);
+    m_layerSlider->setMinimumWidth(150);
     m_layerSlider->setEnabled(false);
     m_layerLabel = new QLabel("Schicht: –");
+    m_layerLabel->setStyleSheet("font-size: 11px;");
     connect(m_layerSlider, &QSlider::valueChanged, this, [this] { updatePreview(); });
     auto* layerPanel = new QWidget;
     auto* lv = new QVBoxLayout(layerPanel);
@@ -1109,6 +1135,7 @@ void MainWindow::buildRibbon()
     eventButton->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
     eventButton->setIconSize(QSize(32, 32));
     eventButton->setAutoRaise(true);
+    eventButton->setMinimumWidth(64);
     sliderRow->addWidget(eventButton);
     lv->addLayout(sliderRow);
     auto* lt = new QLabel("Schichtvorschau");
@@ -1139,9 +1166,15 @@ void MainWindow::buildRibbon()
     auto* aSaveAll = act("Alle Teile\nspeichern", Icon::SaveAll, {}, [this] { cmdSaveAllGcode(); });
     aSaveAll->setToolTip(QString::fromUtf8("Jedes Teil slicen und als eigene G-Code-Datei speichern"));
     auto* splitPanel = makePanel("Teilen", {aSplit, aSaveAll});
+    auto* aPlace = act("Lage", Icon::Place, {}, [this] { cmdPlacement(false); });
+    aPlace->setToolTip(QString::fromUtf8("Druckteil auf dem Bett drehen und verschieben"));
+    auto* aLayFlat = act(QString::fromUtf8("Fläche\naufs Bett"), Icon::LayFlat, {}, [this] { cmdPlacement(true); });
+    aLayFlat->setToolTip(QString::fromUtf8("Eine Fläche des Teils anklicken: sie wird zur Unterseite auf dem Druckbett"));
+    m_docActions.push_back(aPlace);
+    m_docActions.push_back(aLayFlat);
     {
         m_partCombo = new QComboBox;
-        m_partCombo->setMinimumWidth(200);
+        m_partCombo->setMinimumWidth(170);
         m_partCombo->setToolTip(QString::fromUtf8("Teil, das geslict und gespeichert wird"));
         connect(m_partCombo, &QComboBox::activated, this, [this](int i) {
             if (i == m_activePart) return;
@@ -1165,7 +1198,7 @@ void MainWindow::buildRibbon()
     refreshPartCombo();
     m_docActions.push_back(aSplit);
     m_docActions.push_back(aSaveAll);
-    m_printPage = makeRibbonPage({printerPanel, splitPanel,
+    m_printPage = makeRibbonPage({printerPanel, splitPanel, makePanel("Ausrichten", {aPlace, aLayFlat}),
                                   makePanel("Modifikatoren", {aZone, aEnforce, aBlock}),
                                   makePanel("Ergebnis", {m_previewAction, aSave}), layerPanel,
                                   makePanel("Beenden", {aExitPrint})});
@@ -2759,6 +2792,7 @@ void MainWindow::dragArrow(const QPointF& start, const QPointF& now)
 
 void MainWindow::endFeatureEdit(bool accept)
 {
+    if (m_placeMode) { endPlacement(accept); return; }
     if (!m_editFeature) return;
     if (accept)
         if (auto* ve = qobject_cast<ValueEdit*>(QApplication::focusWidget())) ve->commit();
@@ -2836,17 +2870,19 @@ void MainWindow::startSlice(std::function<void()> then)
     m_cancelButton->show();
     m_progressTimer->start(100);
 
-    const TopoDS_Shape body = printBody();
-    if (body.IsNull()) return;
+    const TopoDS_Shape raw = printBody();
+    if (raw.IsNull()) return;
+    const fw::PrintPlacement pl = currentPlacement();
+    const TopoDS_Shape body = fw::placeForPrint(raw, pl);
     const fw::PrinterProfile profile = m_profile;
-    const std::vector<fw::PrintModifier> modifiers = m_doc.modifiers();
+    const std::vector<fw::PrintModifier> modifiers = fw::placeModifiers(m_doc.modifiers(), pl, raw);
     auto* progress = &m_sliceProgress;
     auto* cancel = &m_cancelSlice;
-    m_sliceWatcher->setFuture(QtConcurrent::run([body, profile, modifiers, progress, cancel] {
+    m_sliceWatcher->setFuture(QtConcurrent::run([body, profile, modifiers, progress, cancel, pl] {
         return fw::slice(body, profile, [progress, cancel](double f) {
             progress->store(f);
             return !cancel->load();
-        }, modifiers);
+        }, modifiers, pl.x, pl.y);
     }));
 }
 
@@ -2944,7 +2980,12 @@ void MainWindow::setPrintPreview(bool on)
         if (!m_bodyAis.IsNull()) ctx->Erase(m_bodyAis, false);
         for (auto& s : m_sketchAis) ctx->Erase(s, false);
         ctx->Display(m_bedAis, AIS_Shaded, -1, false);
-        displayModifiers(fw::bedPlacement(printBody(), m_profile));
+        {
+            const TopoDS_Shape raw = printBody();
+            const fw::PrintPlacement pl = currentPlacement();
+            const std::vector<fw::PrintModifier> mods = fw::placeModifiers(m_doc.modifiers(), pl, raw);
+            displayModifiers(fw::bedPlacement(fw::placeForPrint(raw, pl), m_profile, pl.x, pl.y), &mods);
+        }
         m_layerSlider->blockSignals(true);
         m_layerSlider->setRange(1, static_cast<int>(m_slice.layers.size()));
         m_layerSlider->setValue(static_cast<int>(m_slice.layers.size()));
@@ -3268,13 +3309,13 @@ void MainWindow::closeEvent(QCloseEvent* e)
 
 // --- Druck-Modifikatoren ------------------------------------------------------------
 
-void MainWindow::displayModifiers(const gp_Vec& shift)
+void MainWindow::displayModifiers(const gp_Vec& shift, const std::vector<fw::PrintModifier>* mods)
 {
     const auto& ctx = m_view->context();
     if (ctx.IsNull()) return;
     for (auto& a : m_modifierAis) ctx->Remove(a, false);
     m_modifierAis.clear();
-    for (const auto& m : m_doc.modifiers()) {
+    for (const auto& m : mods ? *mods : m_doc.modifiers()) {
         TopoDS_Shape s;
         const gp_Pnt c(m.cx + shift.X(), m.cy + shift.Y(), m.cz + shift.Z());
         if (m.shape == fw::PrintModifier::Shape::Box)
@@ -3288,6 +3329,7 @@ void MainWindow::displayModifiers(const gp_Vec& shift)
         a->SetColor(col);
         a->SetTransparency(0.75);
         ctx->Display(a, AIS_Shaded, -1, false);
+        if (m_placeMode) ctx->Deactivate(a); // Klicks gehen an das Teil
         m_modifierAis.push_back(a);
     }
     m_view->redraw();
@@ -3480,6 +3522,7 @@ void MainWindow::cmdSplit()
     if (ok) {
         m_doc.splitPlan() = dlg.removeRequested() ? fw::SplitPlan{} : dlg.plan();
         if (dlg.removeRequested()) m_doc.splitPlan().cuts.clear();
+        if (fw::splitToText(m_doc.splitPlan()) != fw::splitToText(before)) m_doc.clearPartPlacements(); // Teile haben sich geaendert
         m_activePart = 0;
         rebuild(true);
     } else {
@@ -3507,11 +3550,12 @@ void MainWindow::cmdSaveAllGcode()
     for (int i = 0; i < n && !progress.wasCanceled(); ++i) {
         const auto& part = m_split.parts[static_cast<size_t>(i)];
         progress.setLabelText(QString::fromUtf8("%1 von %2: %3").arg(i + 1).arg(n).arg(QString::fromStdString(part.name)));
-        const auto r = fw::slice(part.shape, m_profile, [&](double f) {
+        const fw::PrintPlacement pl = m_doc.placement(i);
+        const auto r = fw::slice(fw::placeForPrint(part.shape, pl), m_profile, [&](double f) {
             progress.setValue(i * 100 + static_cast<int>(f * 99));
             QApplication::processEvents();
             return !progress.wasCanceled();
-        }, m_doc.modifiers());
+        }, fw::placeModifiers(m_doc.modifiers(), pl, part.shape), pl.x, pl.y);
         if (r.cancelled) break;
         const QString name = QString("%1_%2.gcode").arg(base, part.pins ? QString("passstifte")
                                                                         : QString("teil%1").arg(i + 1));
@@ -3529,4 +3573,378 @@ void MainWindow::cmdSaveAllGcode()
                        .arg(done.size()).arg(dir, done.join("\n")).arg(minutes / 60).arg(minutes % 60).arg(grams, 0, 'f', 0);
     if (!failed.isEmpty()) text += QString::fromUtf8("\n\nNicht gespeichert:\n") + failed.join("\n");
     QMessageBox::information(this, "Alle Teile speichern", text);
+}
+
+// --- Lage auf dem Druckbett ------------------------------------------------------
+
+int MainWindow::placementKey() const
+{
+    return (!m_doc.splitPlan().empty() && m_split.ok) ? m_activePart : -1;
+}
+
+TopoDS_Shape MainWindow::placedPrintBody()
+{
+    const TopoDS_Shape raw = printBody();
+    return raw.IsNull() ? raw : fw::placeForPrint(raw, currentPlacement());
+}
+
+std::vector<fw::PrintModifier> MainWindow::placedModifiers(const TopoDS_Shape& raw)
+{
+    return fw::placeModifiers(m_doc.modifiers(), currentPlacement(), raw);
+}
+
+void MainWindow::recordChange()
+{
+    // Wie rebuild(), aber ohne Neuberechnung des Modells (nur Druckeinstellungen geaendert)
+    const std::string text = m_doc.toText();
+    if (text == m_lastText) return;
+    if (!m_restoring) {
+        m_undo.push_back(m_lastText);
+        if (m_undo.size() > 200) m_undo.erase(m_undo.begin());
+        m_redo.clear();
+    }
+    m_lastText = text;
+    m_modified = true;
+    updateTitle();
+}
+
+static double printMargin(const fw::PrinterProfile& pp)
+{
+    return pp.brimWidth + (pp.skirtLoops > 0 ? pp.skirtDistance + pp.skirtLoops * pp.lineWidth : 0.0);
+}
+
+void MainWindow::cmdPlacement(bool pickFace)
+{
+    if (m_placeMode) {
+        m_layFlatPick = pickFace;
+        if (m_layFlatButton) m_layFlatButton->setChecked(pickFace);
+        return;
+    }
+    if (m_editFeature) return;
+    if (m_doc.body().IsNull()) {
+        QMessageBox::information(this, "Lage", QString::fromUtf8("Bitte zuerst einen Körper modellieren."));
+        return;
+    }
+    enterPrintEnvironment();
+    if (m_printPreview) setPrintPreview(false);
+    if (printBody().IsNull()) return;
+    m_placeMode = true;
+    m_layFlatPick = pickFace;
+    m_placeBackup = m_doc.placements();
+
+    const int key = placementKey();
+    const QString partName = key >= 0 ? QString::fromStdString(m_split.parts[static_cast<size_t>(key)].name) : QString("Bauteil");
+    m_panel->begin(makeIcon(Icon::Place), QString::fromUtf8("Lage  ›  %1").arg(partName));
+
+    m_placeEdits.clear();
+    auto* rot = m_panel->addSection("Drehen");
+    static const char* axes[] = {"X", "Y", "Z"};
+    for (int a = 0; a < 3; ++a) {
+        auto* e = new ValueEdit(QString::fromUtf8("°"), evaluator());
+        auto* minus = new QToolButton;
+        minus->setText(QString::fromUtf8("−90°"));
+        minus->setToolTip(QString::fromUtf8("Um 90° um die %1-Achse des Druckbetts zurückdrehen").arg(axes[a]));
+        auto* plus = new QToolButton;
+        plus->setText(QString::fromUtf8("+90°"));
+        plus->setToolTip(QString::fromUtf8("Um 90° um die %1-Achse des Druckbetts drehen").arg(axes[a]));
+        auto* w = new QWidget;
+        auto* h = new QHBoxLayout(w);
+        h->setContentsMargins(0, 0, 0, 0);
+        h->addWidget(e, 1);
+        h->addWidget(minus);
+        h->addWidget(plus);
+        rot->addRow(QString("Um %1").arg(axes[a]), w);
+        m_placeEdits.push_back(e);
+        connect(minus, &QToolButton::clicked, m_panel, [this, a] { setCurrentPlacement(fw::rotateBy(currentPlacement(), a, -90)); });
+        connect(plus, &QToolButton::clicked, m_panel, [this, a] { setCurrentPlacement(fw::rotateBy(currentPlacement(), a, 90)); });
+        connect(e, &ValueEdit::valueEdited, m_panel, [this, a, e] {
+            fw::PrintPlacement p = currentPlacement();
+            (a == 0 ? p.rx : a == 1 ? p.ry : p.rz) = e->value();
+            setCurrentPlacement(p);
+        });
+    }
+
+    auto* mv = m_panel->addSection("Verschieben");
+    for (int a = 0; a < 2; ++a) {
+        auto* e = new ValueEdit("mm", evaluator());
+        e->setToolTip(QString::fromUtf8("Abstand der Teilmitte von der Bettmitte"));
+        mv->addRow(a == 0 ? "X" : "Y", e);
+        m_placeEdits.push_back(e);
+        connect(e, &ValueEdit::valueEdited, m_panel, [this, a, e] {
+            fw::PrintPlacement p = currentPlacement();
+            (a == 0 ? p.x : p.y) = e->value();
+            setCurrentPlacement(p);
+        });
+    }
+    auto* centre = new QPushButton(QString::fromUtf8("In die Bettmitte"));
+    mv->addRow("", centre);
+    connect(centre, &QPushButton::clicked, m_panel, [this] {
+        fw::PrintPlacement p = currentPlacement();
+        p.x = p.y = 0;
+        setCurrentPlacement(p);
+    });
+
+    auto* al = m_panel->addSection("Ausrichten");
+    m_layFlatButton = new QPushButton(makeIcon(Icon::LayFlat), QString::fromUtf8("Fläche aufs Bett legen"));
+    m_layFlatButton->setCheckable(true);
+    m_layFlatButton->setChecked(pickFace);
+    m_layFlatButton->setToolTip(QString::fromUtf8("Danach eine Fläche des Teils anklicken: sie wird zur Unterseite"));
+    connect(m_layFlatButton, &QPushButton::toggled, m_panel, [this](bool on) {
+        m_layFlatPick = on;
+        updatePlacementPanel();
+    });
+    auto* autoFlat = new QPushButton(QString::fromUtf8("Größte Fläche nach unten"));
+    autoFlat->setToolTip(QString::fromUtf8("Legt das Teil automatisch auf seine größte ebene Fläche"));
+    connect(autoFlat, &QPushButton::clicked, m_panel, [this] {
+        double best = 0;
+        gp_Dir down;
+        for (TopExp_Explorer ex(m_placeShape, TopAbs_FACE); ex.More(); ex.Next()) {
+            const TopoDS_Face f = TopoDS::Face(ex.Current());
+            BRepAdaptor_Surface s(f);
+            if (s.GetType() != GeomAbs_Plane) continue;
+            GProp_GProps g;
+            BRepGProp::SurfaceProperties(f, g);
+            if (g.Mass() <= best) continue;
+            gp_Dir n = s.Plane().Axis().Direction();
+            if (f.Orientation() == TopAbs_REVERSED) n.Reverse();
+            best = g.Mass();
+            down = n;
+        }
+        if (best > 0) setCurrentPlacement(fw::layFlat(currentPlacement(), down));
+    });
+    auto* reset = new QPushButton(QString::fromUtf8("Zurücksetzen"));
+    reset->setToolTip(QString::fromUtf8("Ursprüngliche Lage wie im Modell, mittig auf dem Bett"));
+    connect(reset, &QPushButton::clicked, m_panel, [this] { setCurrentPlacement(fw::PrintPlacement{}); });
+    al->addRow(m_layFlatButton);
+    al->addRow(autoFlat);
+    al->addRow(reset);
+    m_panel->finish();
+
+    m_printPage->setEnabled(false);
+    m_browser->setEnabled(false);
+    for (QAction* a : m_modelActions) a->setEnabled(false);
+    m_undoAction->setEnabled(false);
+    m_redoAction->setEnabled(false);
+    m_panelDock->show();
+    m_panelDock->raise();
+    resizeDocks({m_panelDock}, {m_panel->sizeHint().height()}, Qt::Vertical);
+    m_panelCancel->setEnabled(true);
+    m_panelOk->setEnabled(true);
+
+    m_view->setDragHandler({
+        [this](const Handle(AIS_InteractiveObject)& o) {
+            if (m_placeAis.IsNull() || o != m_placeAis) return false;
+            if (m_layFlatPick) {
+                const TopoDS_Shape picked = m_view->context()->DetectedShape();
+                if (picked.IsNull() || picked.ShapeType() != TopAbs_FACE) return true;
+                const TopoDS_Face f = TopoDS::Face(picked);
+                // Normale in der Flaechenmitte (Lage ohne Verschiebung: Flaechen kommen aus m_placeShape)
+                BRepAdaptor_Surface s(f);
+                const double u = (s.FirstUParameter() + s.LastUParameter()) / 2, v = (s.FirstVParameter() + s.LastVParameter()) / 2;
+                gp_Pnt pt;
+                gp_Vec du, dv;
+                s.D1(u, v, pt, du, dv);
+                gp_Vec n = du.Crossed(dv);
+                if (n.Magnitude() < 1e-12) return true;
+                if (f.Orientation() == TopAbs_REVERSED) n.Reverse();
+                // Flaeche liegt ggf. verschoben im Fenster: Location der Flaeche beruecksichtigen
+                if (!f.Location().IsIdentity()) n.Transform(f.Location().Transformation());
+                m_layFlatPick = false;
+                if (m_layFlatButton) { QSignalBlocker b(m_layFlatButton); m_layFlatButton->setChecked(false); }
+                setCurrentPlacement(fw::layFlat(currentPlacement(), gp_Dir(n)));
+                return true;
+            }
+            m_dragStartPlacement = currentPlacement();
+            QApplication::setOverrideCursor(Qt::SizeAllCursor);
+            return true;
+        },
+        [this](const QPointF& start, const QPointF& now) { dragPlacement(start, now); },
+        [this] {
+            if (QApplication::overrideCursor()) QApplication::restoreOverrideCursor();
+            m_view->context()->ClearDetected(false);
+            updatePlacementPanel();
+        },
+    });
+    showPlacementView();
+    updatePlacementPanel();
+    m_view->fitAll();
+}
+
+void MainWindow::dragPlacement(const QPointF& start, const QPointF& now)
+{
+    if (m_layFlatPick || m_placeShape.IsNull()) return;
+    // Mausweg in Bettkoordinaten: Bild der X- und Y-Richtung am Teil, 2x2-System loesen
+    Bnd_Box b;
+    BRepBndLib::Add(m_placeShape, b);
+    double x0, y0, z0, x1, y1, z1;
+    b.Get(x0, y0, z0, x1, y1, z1);
+    gp_Pnt c((x0 + x1) / 2, (y0 + y1) / 2, z0);
+    c.Translate(m_placeShift);
+    const QPointF p0 = m_view->project(c);
+    const QPointF ex = m_view->project(c.Translated(gp_Vec(1, 0, 0))) - p0;
+    const QPointF ey = m_view->project(c.Translated(gp_Vec(0, 1, 0))) - p0;
+    const double det = ex.x() * ey.y() - ex.y() * ey.x();
+    if (std::abs(det) < 1e-9) return; // Blick genau von der Seite
+    const QPointF d = now - start;
+    const double dx = (d.x() * ey.y() - d.y() * ey.x()) / det;
+    const double dy = (ex.x() * d.y() - ex.y() * d.x()) / det;
+    fw::PrintPlacement p = m_dragStartPlacement;
+    p.x = std::round((m_dragStartPlacement.x + dx) * 2) / 2; // 0,5-mm-Raster
+    p.y = std::round((m_dragStartPlacement.y + dy) * 2) / 2;
+    // Auf dem Bett halten (sofern das Teil ueberhaupt passt)
+    const double m = printMargin(m_profile);
+    const double hx = (m_profile.bedX - (x1 - x0)) / 2 - m, hy = (m_profile.bedY - (y1 - y0)) / 2 - m;
+    if (hx >= 0) p.x = std::clamp(p.x, -hx, hx);
+    if (hy >= 0) p.y = std::clamp(p.y, -hy, hy);
+    setCurrentPlacement(p, false);
+    statusBar()->showMessage(QString::fromUtf8("X %1 mm · Y %2 mm").arg(p.x, 0, 'f', 1).arg(p.y, 0, 'f', 1));
+}
+
+void MainWindow::setCurrentPlacement(const fw::PrintPlacement& pIn, bool updatePanel)
+{
+    const fw::PrintPlacement old = currentPlacement();
+    fw::PrintPlacement p = pIn;
+    if (old.rx != p.rx || old.ry != p.ry || old.rz != p.rz) {
+        // Nach dem Drehen auf dem Bett halten (sofern das Teil passt)
+        Bnd_Box b;
+        BRepBndLib::Add(fw::placeForPrint(printBody(), p), b);
+        if (!b.IsVoid()) {
+            double x0, y0, z0, x1, y1, z1;
+            b.Get(x0, y0, z0, x1, y1, z1);
+            const double m = printMargin(m_profile);
+            const double hx = (m_profile.bedX - (x1 - x0)) / 2 - m, hy = (m_profile.bedY - (y1 - y0)) / 2 - m;
+            if (hx >= 0) p.x = std::clamp(p.x, -hx, hx);
+            if (hy >= 0) p.y = std::clamp(p.y, -hy, hy);
+        }
+    }
+    m_doc.setPlacement(placementKey(), p);
+    m_slice = fw::SliceResult{};
+    const auto& ctx = m_view->context();
+    if (old.rx != p.rx || old.ry != p.ry || old.rz != p.rz || m_placeAis.IsNull() || ctx.IsNull()) {
+        showPlacementView();
+    } else {
+        m_placeShift = fw::bedPlacement(m_placeShape, m_profile, p.x, p.y);
+        gp_Trsf t;
+        t.SetTranslation(m_placeShift);
+        ctx->SetLocation(m_placeAis, TopLoc_Location(t));
+        std::vector<fw::PrintModifier> mods = placedModifiers(printBody());
+        displayModifiers(m_placeShift, &mods);
+    }
+    if (updatePanel) updatePlacementPanel();
+    m_view->redraw();
+}
+
+void MainWindow::showPlacementView()
+{
+    const auto& ctx = m_view->context();
+    if (ctx.IsNull()) return;
+    clearSplitView();
+    if (!m_bodyAis.IsNull()) ctx->Erase(m_bodyAis, false);
+    for (auto& s : m_sketchAis) ctx->Erase(s, false);
+    if (m_bedAis.IsNull()) {
+        m_bedAis = new AIS_Shape(BRepPrimAPI_MakeBox(gp_Pnt(0, 0, -1.0), m_profile.bedX, m_profile.bedY, 1.0).Shape());
+        m_bedAis->SetColor(Quantity_Color(0.20, 0.22, 0.25, Quantity_TOC_sRGB));
+    }
+    ctx->Display(m_bedAis, AIS_Shaded, -1, false);
+    ctx->Deactivate(m_bedAis);
+
+    // Rand, den Skirt/Brim brauchen: Teil muss innerhalb bleiben
+    if (!m_placeBedAis.IsNull()) ctx->Remove(m_placeBedAis, false);
+    const double m = printMargin(m_profile);
+    BRepBuilderAPI_MakePolygon poly(gp_Pnt(m, m, 0.05), gp_Pnt(m_profile.bedX - m, m, 0.05),
+                                    gp_Pnt(m_profile.bedX - m, m_profile.bedY - m, 0.05), gp_Pnt(m, m_profile.bedY - m, 0.05), true);
+    m_placeBedAis = new AIS_Shape(poly.Shape());
+    m_placeBedAis->SetColor(Quantity_Color(0.55, 0.58, 0.62, Quantity_TOC_sRGB));
+    m_placeBedAis->Attributes()->SetWireAspect(new Prs3d_LineAspect(Quantity_Color(0.55, 0.58, 0.62, Quantity_TOC_sRGB), Aspect_TOL_DASH, 1.0));
+    ctx->Display(m_placeBedAis, AIS_WireFrame, -1, false);
+    ctx->Deactivate(m_placeBedAis);
+
+    const TopoDS_Shape raw = printBody();
+    const fw::PrintPlacement pl = currentPlacement();
+    m_placeShape = fw::placeForPrint(raw, pl);
+    m_placeShift = fw::bedPlacement(m_placeShape, m_profile, pl.x, pl.y);
+    if (!m_placeAis.IsNull()) ctx->Remove(m_placeAis, false);
+    m_placeAis = new AIS_Shape(m_placeShape);
+    m_placeAis->SetColor(Quantity_Color(0.45, 0.62, 0.85, Quantity_TOC_sRGB));
+    m_placeAis->SetMaterial(Graphic3d_NameOfMaterial_Plastified);
+    m_placeAis->Attributes()->SetFaceBoundaryDraw(true);
+    m_placeAis->Attributes()->SetFaceBoundaryAspect(new Prs3d_LineAspect(Quantity_NOC_GRAY20, Aspect_TOL_SOLID, 1.0));
+    gp_Trsf t;
+    t.SetTranslation(m_placeShift);
+    m_placeAis->SetLocalTransformation(t);
+    ctx->Display(m_placeAis, AIS_Shaded, AIS_Shape::SelectionMode(TopAbs_FACE), false);
+    std::vector<fw::PrintModifier> mods = fw::placeModifiers(m_doc.modifiers(), pl, raw);
+    displayModifiers(m_placeShift, &mods);
+    for (auto& a : m_modifierAis) ctx->Deactivate(a);
+}
+
+void MainWindow::clearPlacementView()
+{
+    const auto& ctx = m_view->context();
+    if (ctx.IsNull()) return;
+    for (auto* a : {&m_placeAis, &m_placeBedAis}) {
+        if (!a->IsNull()) ctx->Remove(*a, false);
+        a->Nullify();
+    }
+    if (!m_bedAis.IsNull()) ctx->Erase(m_bedAis, false);
+    m_placeShape.Nullify();
+}
+
+void MainWindow::updatePlacementPanel()
+{
+    if (!m_placeMode) return;
+    const fw::PrintPlacement p = currentPlacement();
+    const double v[5] = {p.rx, p.ry, p.rz, p.x, p.y};
+    for (size_t i = 0; i < m_placeEdits.size() && i < 5; ++i) {
+        QSignalBlocker b(m_placeEdits[i]);
+        m_placeEdits[i]->setValue(v[i]);
+    }
+    if (m_placeShape.IsNull()) return;
+    Bnd_Box b;
+    BRepBndLib::Add(m_placeShape, b);
+    double x0, y0, z0, x1, y1, z1;
+    b.Get(x0, y0, z0, x1, y1, z1);
+    const double sx = x1 - x0, sy = y1 - y0, sz = z1 - z0;
+    const double m = printMargin(m_profile);
+    const double cx = m_profile.bedX / 2 + p.x, cy = m_profile.bedY / 2 + p.y;
+    const bool tooBig = sx + 2 * m > m_profile.bedX || sy + 2 * m > m_profile.bedY || sz > m_profile.maxZ;
+    const bool off = cx - sx / 2 < m - 1e-6 || cx + sx / 2 > m_profile.bedX - m + 1e-6
+                     || cy - sy / 2 < m - 1e-6 || cy + sy / 2 > m_profile.bedY - m + 1e-6;
+    const QString size = QString::fromUtf8("Größe %1 × %2 × %3 mm").arg(sx, 0, 'f', 1).arg(sy, 0, 'f', 1).arg(sz, 0, 'f', 1);
+    if (tooBig)
+        m_panel->setMessage(size + QString::fromUtf8(": passt so nicht in den Bauraum. Anders drehen oder teilen."), true);
+    else if (off)
+        m_panel->setMessage(size + QString::fromUtf8(": ragt über den Rand (gestrichelt). Verschieben oder \"In die Bettmitte\"."), true);
+    else if (m_layFlatPick)
+        m_panel->setMessage(size + QString::fromUtf8(". Jetzt die Fläche anklicken, die unten liegen soll."), false);
+    else
+        m_panel->setMessage(size + QString::fromUtf8(". Teil im Grafikfenster ziehen, um es zu verschieben."), false);
+}
+
+void MainWindow::endPlacement(bool accept)
+{
+    if (!m_placeMode) return;
+    if (accept)
+        if (auto* ve = qobject_cast<ValueEdit*>(QApplication::focusWidget())) ve->commit();
+    if (QApplication::overrideCursor()) QApplication::restoreOverrideCursor();
+    m_view->clearDragHandler();
+    m_placeMode = false;
+    m_layFlatPick = false;
+    m_placeEdits.clear();
+    m_layFlatButton = nullptr;
+    clearPlacementView();
+    m_panelDock->hide();
+    m_panelCancel->setEnabled(false);
+    m_panelOk->setEnabled(false);
+    m_printPage->setEnabled(true);
+    m_browser->setEnabled(true);
+    for (QAction* a : m_modelActions) a->setEnabled(true);
+    if (!accept) m_doc.setPlacements(m_placeBackup); // ohne Neuberechnung des Modells
+    m_placeBackup.clear();
+    m_slice = fw::SliceResult{};
+    recordChange();
+    displayModifiers(gp_Vec());
+    showSplitView();
+    statusBar()->clearMessage();
+    m_view->fitAll();
 }

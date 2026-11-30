@@ -55,6 +55,7 @@ Technik: C++17, Qt 6 (Oberfläche), OpenCascade (CAD-Kernel), Clipper (2D-Polygo
 - Automatische Stützen (überall oder nur vom Druckbett) mit Überhangwinkel, Dichte und Abständen
 - Druck-Modifikatoren (Quader/Zylinder, im Bauteil gespeichert): Infill-Zonen mit eigener Dichte, Stützen erzwingen, Stützen sperren
 - Zu große Bauteile für den Druck teilen (3D-Druck › Teilen): Schnitte automatisch nach Bauraum oder von Hand, Verbindung mit Passstiften (auch als Druckteil), Zapfen, Schwalbenschwanz oder Schraube mit Mutterfalle; Explosionsansicht, jedes Teil einzeln slicen oder alle Teile auf einmal als G-Code speichern
+- Lage auf dem Druckbett je Druckteil (3D-Druck › Ausrichten): um X/Y/Z drehen (±90° oder Wert), Fläche anklicken und aufs Bett legen, größte Fläche automatisch nach unten, Teil im Grafikfenster verschieben; wird in der Bauteildatei gespeichert und beim Slicen und "Alle Teile speichern" verwendet
 - Skizze: Erstellungsarten wie in Inventor (Rechteck zwei/drei Punkte und vom Mittelpunkt, Kreis tangential, Bogen drei Punkte/tangential, Polygon ein-/umschrieben), Bemaßung hängt an der Maus, Profilbereiche bei verzweigten Skizzen anklickbar
 - Brim, Gitter- oder Linien-Füllung, Z-Naht hinten, eigene Temperaturen für die erste Schicht
 - Schätzung von Druckzeit, Filamentlänge, Gewicht und Kosten

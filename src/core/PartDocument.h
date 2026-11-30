@@ -5,6 +5,9 @@
 #include "core/ImportFeature.h"
 #include "core/PrintModifier.h"
 #include "core/Split.h"
+#include "core/PrintPlacement.h"
+
+#include <map>
 
 #include <string>
 #include <vector>
@@ -38,6 +41,14 @@ public:
     // Aufteilung fuer den Druck (nur 3D-Druck-Umgebung, aendert den Koerper nicht)
     SplitPlan& splitPlan() { return m_split; }
     const SplitPlan& splitPlan() const { return m_split; }
+    // Lage auf dem Druckbett: Schluessel -1 = ungeteiltes Bauteil, sonst Index des Druckteils
+    PrintPlacement placement(int key) const;
+    void setPlacement(int key, const PrintPlacement& p);
+    void clearPlacements() { m_placements.clear(); }
+    const std::map<int, PrintPlacement>& placements() const { return m_placements; }
+    void setPlacements(const std::map<int, PrintPlacement>& p) { m_placements = p; }
+    // Lagen der Druckteile verwerfen (nach geaenderter Aufteilung), ganzes Bauteil bleibt
+    void clearPartPlacements() { for (auto it = m_placements.begin(); it != m_placements.end();) it = it->first >= 0 ? m_placements.erase(it) : std::next(it); }
 
     void addFeature(FeaturePtr f);
     // Entfernt ein Feature. Features, die noch von anderen benutzt werden
@@ -111,6 +122,7 @@ private:
     std::vector<FeaturePtr> m_features;
     std::vector<PrintModifier> m_modifiers;
     SplitPlan m_split;
+    std::map<int, PrintPlacement> m_placements;
     int m_endOfPart = -1; // -1: ganz am Ende
     TopoDS_Shape m_body;
     FeaturePtr m_errorFeature;

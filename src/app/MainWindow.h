@@ -117,7 +117,7 @@ private:
     void cmdAddEventAtLayer();
     void cmdAddModifier(fw::PrintModifier::Role role);
     void cmdEditModifier(int index);
-    void displayModifiers(const gp_Vec& shift);
+    void displayModifiers(const gp_Vec& shift, const std::vector<fw::PrintModifier>* mods = nullptr);
     // Teilen fuer den Druck
     void cmdSplit();
     void cmdSaveAllGcode();
@@ -126,6 +126,19 @@ private:
     void clearSplitView();
     void refreshPartCombo();
     TopoDS_Shape printBody();
+    // Lage auf dem Druckbett (je Druckteil, -1 = ganzes Bauteil)
+    int placementKey() const;
+    fw::PrintPlacement currentPlacement() const { return m_doc.placement(placementKey()); }
+    TopoDS_Shape placedPrintBody();
+    std::vector<fw::PrintModifier> placedModifiers(const TopoDS_Shape& raw);
+    void cmdPlacement(bool pickFace = false);
+    void endPlacement(bool accept);
+    void setCurrentPlacement(const fw::PrintPlacement& p, bool updatePanel = true);
+    void showPlacementView();
+    void clearPlacementView();
+    void updatePlacementPanel();
+    void dragPlacement(const QPointF& start, const QPointF& now);
+    void recordChange();
     void setPrintPreview(bool on);
     void startSlice(std::function<void()> then);
     void sliceFinished();
@@ -225,6 +238,17 @@ private:
     Handle(AIS_Shape) m_bodyAis;
     std::vector<Handle(AIS_Shape)> m_sketchAis;
     Handle(AIS_Shape) m_bedAis;
+    bool m_placeMode = false;
+    bool m_layFlatPick = false;
+    std::map<int, fw::PrintPlacement> m_placeBackup;
+    fw::PrintPlacement m_dragStartPlacement;
+    Handle(AIS_Shape) m_placeAis;
+    Handle(AIS_Shape) m_placeBedAis;
+    TopoDS_Shape m_placeShape;   // gedrehtes Teil (Koerperkoordinaten)
+    gp_Vec m_placeShift;         // Verschiebung aufs Bett
+    std::vector<class ValueEdit*> m_placeEdits; // rx, ry, rz, x, y
+    class QLabel* m_placeInfo = nullptr;
+    class QPushButton* m_layFlatButton = nullptr;
     std::vector<Handle(AIS_Shape)> m_modifierAis;
     fw::SplitResult m_split;
     std::string m_splitKey;
