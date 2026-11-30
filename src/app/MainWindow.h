@@ -287,6 +287,7 @@ private:
     QDoubleSpinBox* m_checkWall = nullptr;
     QDoubleSpinBox* m_checkHole = nullptr;
     void cmdPrintCheck();
+    void cmdCalibrate();
     void runPrintCheck();
     void endPrintCheck();
     bool m_layFlatPick = false;

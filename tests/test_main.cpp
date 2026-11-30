@@ -24,6 +24,7 @@
 #include "slicer/Settings.h"
 #include "slicer/Slicer.h"
 #include "slicer/Arrange.h"
+#include "slicer/Calibration.h"
 #include <BRepBuilderAPI_Transform.hxx>
 
 #include <BRepGProp.hxx>
@@ -1328,6 +1329,67 @@ static void testPrintCheck()
     CHECK(r3.ok() && r3.overhangArea == 0 && r3.thinArea == 0 && std::abs(r3.bedArea - 400) < 0.5);
 }
 
+static void testCalibration()
+{
+    fw::PrinterProfile pp;
+    // Temperaturturm 220 -> 190 in 5er-Schritten: 7 Bloecke
+    const auto tt = fw::temperatureTower(pp, 220, 190, 5);
+    CHECK(tt.sections.size() == 7);
+    CHECK(tt.profile.nozzleTemp == 220 && tt.profile.events.size() == 6);
+    Bnd_Box bb;
+    BRepBndLib::AddOptimal(tt.shape, bb, Standard_False, Standard_False);
+    double x0, y0, z0, x1, y1, z1;
+    bb.Get(x0, y0, z0, x1, y1, z1);
+    CHECK(std::abs(z1 - 71) < 0.01);
+    BRepCheck_Analyzer ana(tt.shape);
+    CHECK(ana.IsValid());
+    // Ohne Beschriftung waeren es 7 * 2580 + 560 mm³; die eingepraegten Zahlen nehmen etwas weg
+    std::printf("Temperaturturm: Volumen %.1f mm³\n", volume(tt.shape));
+    CHECK(volume(tt.shape) < 18620 - 5 && volume(tt.shape) > 18620 - 200);
+    const auto r = fw::slice(tt.shape, tt.profile);
+    CHECK(r.error.empty());
+    CHECK(r.gcode.find("M104 S215") != std::string::npos && r.gcode.find("M104 S190") != std::string::npos);
+    // Die Temperatur wechselt genau an der Blockgrenze
+    const size_t ev = r.gcode.find("M104 S215");
+    const size_t layer = r.gcode.rfind(";LAYER:", ev);
+    CHECK(layer != std::string::npos);
+    if (layer != std::string::npos) {
+        const int li = std::stoi(r.gcode.substr(layer + 7));
+        std::printf("Temperaturturm: %zu Schichten, 215 °C ab Schicht %d (Z %.2f)\n", r.layers.size(), li, r.layers[static_cast<size_t>(li)].z);
+        CHECK(r.layers[static_cast<size_t>(li)].z > 11.0 && r.layers[static_cast<size_t>(li)].z < 11.25);
+    }
+
+    // Rueckzugstest 2..6 mm: 5 Abschnitte, Rueckzugslaengen im G-Code
+    const auto rt = fw::retractionTest(pp, 2, 6, 1);
+    CHECK(rt.sections.size() == 5 && !rt.profile.combing);
+    const auto rr = fw::slice(rt.shape, rt.profile);
+    CHECK(rr.error.empty());
+    CHECK(rr.gcode.find(";Rueckzug ab hier: 6.000 mm") != std::string::npos || rr.gcode.find(";Rueckzug ab hier: 6") != std::string::npos);
+    // Nach dem Wechsel auf 6 mm zieht ein Rueckzug genau 6 mm zurueck
+    {
+        const size_t at = rr.gcode.find(";Rueckzug ab hier: 6");
+        std::istringstream in(rr.gcode.substr(at));
+        std::string line;
+        double lastE = -1e9, retract = 0;
+        while (std::getline(in, line) && retract == 0) {
+            const size_t e = line.find(" E");
+            if (line.rfind("G1", 0) != 0 || e == std::string::npos) continue;
+            const double val = std::stod(line.substr(e + 2));
+            if (line.find(" X") == std::string::npos && lastE > -1e8 && val < lastE) retract = lastE - val;
+            lastE = val;
+        }
+        CHECK(std::abs(retract - 6.0) < 1e-3);
+    }
+
+    // Fluss: 0,8 mm erwartet, 0,86 gemessen -> 93 %
+    CHECK(std::abs(fw::flowFromMeasurement(100, 0.8, 0.86) - 93.02) < 0.01);
+    const auto fc = fw::flowCube(pp);
+    CHECK(fc.profile.topLayers == 0 && fc.profile.infillDensity == 0 && fc.profile.perimeters == 2);
+    // E-Schritte: 93 Schritte, 100 angefordert, 95 gefoerdert -> 97,89
+    CHECK(std::abs(fw::eStepsFromMeasurement(93, 100, 95) - 97.894) < 0.01);
+    CHECK(fw::eStepsSaveGcode(97.89).find("M92 E97.89") != std::string::npos);
+}
+
 static void testColorChange()
 {
     fw::PrinterProfile pp;
@@ -1693,6 +1755,7 @@ int main()
     testMinLayerTime();
     testColorChange();
     testPrintCheck();
+    testCalibration();
     testWorkFeatures();
     testThread();
     testPlacement();

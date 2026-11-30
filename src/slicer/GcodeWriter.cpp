@@ -7,7 +7,7 @@
 
 namespace fw {
 
-GcodeWriter::GcodeWriter(const PrinterProfile& p) : m_p(p)
+GcodeWriter::GcodeWriter(const PrinterProfile& p) : m_p(p), m_retractLen(p.retractLength)
 {
     m_out.imbue(std::locale::classic());
     m_out << std::fixed;
@@ -93,6 +93,10 @@ void GcodeWriter::heightEvent(const HeightEvent& e)
     case HeightEventType::SpeedPercent: m_out << "M220 S" << v << '\n'; break;
     case HeightEventType::FlowPercent: m_out << "M221 S" << v << '\n'; break;
     case HeightEventType::CustomGcode: m_out << e.gcode << '\n'; break;
+    case HeightEventType::RetractLength:
+        m_retractLen = std::max(0.0, e.value);
+        m_out << ";Rueckzug ab hier: " << std::setprecision(3) << m_retractLen << " mm\n";
+        break;
     }
 }
 
@@ -141,21 +145,22 @@ void GcodeWriter::travelInside(const std::vector<std::pair<double, double>>& via
 
 void GcodeWriter::retract()
 {
-    if (m_retracted || m_p.retractLength <= 0) return;
-    m_e -= m_p.retractLength;
+    if (m_retracted || m_retractLen <= 0) return;
+    m_retractedBy = m_retractLen;
+    m_e -= m_retractedBy;
     m_out << "G1 F" << std::setprecision(0) << m_p.retractSpeed * 60
           << " E" << std::setprecision(5) << m_e << '\n';
-    m_seconds += m_p.retractLength / m_p.retractSpeed;
+    m_seconds += m_retractedBy / m_p.retractSpeed;
     m_retracted = true;
 }
 
 void GcodeWriter::unretract()
 {
     if (!m_retracted) return;
-    m_e += m_p.retractLength;
+    m_e += m_retractedBy;
     m_out << "G1 F" << std::setprecision(0) << m_p.retractSpeed * 60
           << " E" << std::setprecision(5) << m_e << '\n';
-    m_seconds += m_p.retractLength / m_p.retractSpeed;
+    m_seconds += m_retractedBy / m_p.retractSpeed;
     m_retracted = false;
 }
 

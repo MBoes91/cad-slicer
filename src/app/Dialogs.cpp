@@ -301,7 +301,7 @@ const char* kEventGroup = "Höhen-Ereignisse";
 QComboBox* eventTypeCombo()
 {
     auto* c = new QComboBox;
-    for (int t = 0; t <= static_cast<int>(fw::HeightEventType::CustomGcode); ++t)
+    for (int t = 0; t <= static_cast<int>(fw::HeightEventType::RetractLength); ++t)
         c->addItem(QString::fromUtf8(fw::heightEventName(static_cast<fw::HeightEventType>(t))));
     return c;
 }
@@ -316,6 +316,7 @@ QString eventValueHint(fw::HeightEventType t)
     case fw::HeightEventType::FlowPercent: return "Wert = Prozent";
     case fw::HeightEventType::Pause: return "Text = Meldung am Display (optional)";
     case fw::HeightEventType::CustomGcode: return "Text = G-Code-Zeilen";
+    case fw::HeightEventType::RetractLength: return QString::fromUtf8("Wert = Rückzug in mm");
     case fw::HeightEventType::FilamentChange: return "Bedienung am Display des Druckers";
     }
     return {};

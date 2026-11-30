@@ -1,0 +1,48 @@
+#pragma once
+
+#include "slicer/PrinterProfile.h"
+
+#include <TopoDS_Shape.hxx>
+
+#include <string>
+#include <vector>
+
+namespace fw {
+
+// Kalibrier-Assistent: Testdrucke mit passendem Profil erzeugen und aus dem
+// Ergebnis die richtigen Einstellungen berechnen.
+struct CalibrationSection {
+    double z0 = 0, z1 = 0;  // Hoehenbereich des Abschnitts
+    double value = 0;       // Temperatur bzw. Rueckzugslaenge in diesem Abschnitt
+    std::string label;      // z. B. "215 °C"
+};
+
+struct CalibrationPrint {
+    std::string name;
+    TopoDS_Shape shape;
+    PrinterProfile profile;              // Profil fuer genau diesen Testdruck (mit Hoehen-Ereignissen)
+    std::vector<CalibrationSection> sections; // von unten nach oben
+};
+
+// Temperaturturm: je Temperatur ein Block mit Bruecke und Ueberhang, die Temperatur ist vorne eingepraegt.
+// Unten die hoechste Temperatur, nach oben in Schritten kuehler.
+CalibrationPrint temperatureTower(const PrinterProfile& base, int hottest, int coldest, int step);
+
+// Rueckzugstest: zwei Saeulen, zwischen denen die Duese hin und her faehrt; je Abschnitt eine laengere Rueckzugslaenge.
+CalibrationPrint retractionTest(const PrinterProfile& base, double from, double to, double step);
+
+// Flusstest: Hohlwuerfel mit genau zwei Wandlinien, ohne Deckel und ohne Fuellung.
+CalibrationPrint flowCube(const PrinterProfile& base);
+// Erwartete Wandstaerke des Flusstests (zwei Linienbreiten)
+double flowCubeWall(const PrinterProfile& p);
+// Neuer Fluss in Prozent aus der gemessenen Wandstaerke
+double flowFromMeasurement(double currentFlowPercent, double expectedWall, double measuredWall);
+
+// E-Schritte: Wenn 'requested' mm angefordert und 'measured' mm eingezogen wurden
+double eStepsFromMeasurement(double currentSteps, double requested, double measured);
+// G-Code, der 'length' mm Filament langsam durch die heisse Duese foerdert
+std::string eStepsTestGcode(int nozzleTemp, double length);
+// G-Code, der neue E-Schritte setzt und im EEPROM speichert
+std::string eStepsSaveGcode(double steps);
+
+} // namespace fw

@@ -8,6 +8,7 @@
 #include "app/SketchCanvas.h"
 #include "app/ToolpathPreview.h"
 #include "app/CheckPreview.h"
+#include "slicer/Calibration.h"
 #include "slicer/Settings.h"
 #include "core/PrintPlacement.h"
 #include "core/Thread.h"
@@ -621,6 +622,289 @@ void MainWindow::cmdMeasure()
     }
 }
 
+// --- Kalibrier-Assistent --------------------------------------------------------------------
+
+void MainWindow::cmdCalibrate()
+{
+    QDialog dlg(this);
+    dlg.setWindowTitle(QString::fromUtf8("Kalibrier-Assistent – %1").arg(QString::fromStdString(m_profile.name)));
+    auto* top = new QVBoxLayout(&dlg);
+    auto* intro = new QLabel(QString::fromUtf8(
+        "Testdruck erzeugen, drucken, ansehen bzw. messen und das Ergebnis übernehmen. "
+        "Übernommene Werte landen im aktuellen Druckprofil."));
+    intro->setWordWrap(true);
+    top->addWidget(intro);
+    auto* tabs = new QTabWidget;
+    top->addWidget(tabs);
+    auto* status = new QLabel;
+    status->setWordWrap(true);
+    status->setStyleSheet("color: #2e7d32");
+    top->addWidget(status);
+    auto* bb = new QDialogButtonBox(QDialogButtonBox::Close);
+    connect(bb, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+    top->addWidget(bb);
+
+    auto hint = [](const QString& t) {
+        auto* l = new QLabel(t);
+        l->setWordWrap(true);
+        l->setStyleSheet("color: #5a6270");
+        return l;
+    };
+    auto spinI = [](int lo, int hi, int v, const QString& suffix) {
+        auto* s = new QSpinBox;
+        s->setRange(lo, hi);
+        s->setValue(v);
+        s->setSuffix(suffix);
+        return s;
+    };
+    auto spinD = [](double lo, double hi, double v, double step, int dec, const QString& suffix) {
+        auto* s = new QDoubleSpinBox;
+        s->setRange(lo, hi);
+        s->setDecimals(dec);
+        s->setSingleStep(step);
+        s->setValue(v);
+        s->setSuffix(suffix);
+        return s;
+    };
+    auto saveProfile = [this] {
+        QSettings().setValue("druckprofil", QByteArray::fromStdString(fw::serializeProfile(m_profile)));
+        m_profileLabel->setText(QString::fromStdString(m_profile.name));
+        m_slice = fw::SliceResult{};
+        if (m_printPreview) setPrintPreview(false);
+    };
+    auto writeFile = [&dlg](const QString& title, const QString& name, const std::string& text) {
+        const QString path = QFileDialog::getSaveFileName(&dlg, title, name, "G-Code (*.gcode)");
+        if (path.isEmpty()) return QString();
+        QFile f(path);
+        if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+            QMessageBox::warning(&dlg, title, "Die Datei konnte nicht geschrieben werden.");
+            return QString();
+        }
+        f.write(QByteArray::fromStdString(text));
+        return path;
+    };
+    // Testdruck slicen und speichern; Rueckgabe: Kurzinfo fuer die Statuszeile
+    auto sliceAndSave = [&](const fw::CalibrationPrint& cp, const QString& fileName) {
+        QApplication::setOverrideCursor(Qt::WaitCursor);
+        const fw::SliceResult r = fw::slice(cp.shape, cp.profile);
+        QApplication::restoreOverrideCursor();
+        if (!r.ok) {
+            QMessageBox::warning(&dlg, QString::fromStdString(cp.name), QString::fromStdString(r.error));
+            return;
+        }
+        const QString path = writeFile(QString::fromStdString(cp.name), fileName, r.gcode);
+        if (path.isEmpty()) return;
+        const int min = static_cast<int>(r.estimatedSeconds / 60.0 + 0.5);
+        status->setText(QString::fromUtf8("%1 gespeichert: %2 · %3 Schichten · ca. %4 h %5 min · %6 g")
+                            .arg(QString::fromStdString(cp.name), QFileInfo(path).fileName())
+                            .arg(r.layers.size()).arg(min / 60).arg(min % 60).arg(r.filamentGrams, 0, 'f', 1));
+    };
+    // Testdruck slicen und in der Schichtvorschau zeigen (Dialog schliesst sich)
+    auto preview = [&](const fw::CalibrationPrint& cp) {
+        QApplication::setOverrideCursor(Qt::WaitCursor);
+        fw::SliceResult r = fw::slice(cp.shape, cp.profile);
+        QApplication::restoreOverrideCursor();
+        if (!r.ok) {
+            QMessageBox::warning(&dlg, QString::fromStdString(cp.name), QString::fromStdString(r.error));
+            return;
+        }
+        dlg.accept();
+        enterPrintEnvironment();
+        if (m_printPreview) setPrintPreview(false);
+        m_slice = std::move(r);
+        setPrintPreview(true);
+        const int min = static_cast<int>(m_slice.estimatedSeconds / 60.0 + 0.5);
+        statusBar()->showMessage(QString::fromUtf8("Vorschau %1: %2 Schichten · ca. %3 h %4 min · %5 g – „G-Code speichern“ sichert diesen Testdruck, „Slicen“ kehrt zum Bauteil zurück")
+                                     .arg(QString::fromStdString(cp.name)).arg(m_slice.layers.size()).arg(min / 60).arg(min % 60)
+                                     .arg(m_slice.filamentGrams, 0, 'f', 1));
+    };
+    auto genRow = [](QPushButton* gen, QPushButton* prev) {
+        auto* row = new QHBoxLayout;
+        row->addWidget(gen, 1);
+        row->addWidget(prev);
+        return row;
+    };
+    auto sectionList = [](const fw::CalibrationPrint& cp) {
+        QStringList rows;
+        for (int i = static_cast<int>(cp.sections.size()) - 1; i >= 0; --i) {
+            const auto& sct = cp.sections[static_cast<size_t>(i)];
+            rows << QString::fromUtf8("%1 – %2 mm: <b>%3</b>").arg(sct.z0, 0, 'f', 1).arg(sct.z1, 0, 'f', 1).arg(QString::fromStdString(sct.label));
+        }
+        return rows.join("<br>");
+    };
+
+    // 1. Temperaturturm
+    {
+        auto* w = new QWidget;
+        auto* f = new QFormLayout(w);
+        f->addRow(hint(QString::fromUtf8("Ein Turm aus Blöcken mit Brücke und 45°-Überhang, vorne steht die Temperatur. "
+                                         "Unten am heißesten, nach oben kühler. Nimm die Temperatur des schönsten Blocks: "
+                                         "glatte Wände, saubere Brücke, kaum Fäden.")));
+        auto* hot = spinI(170, 300, std::min(300, m_profile.nozzleTemp + 20), QString::fromUtf8(" °C"));
+        auto* cold = spinI(160, 290, std::max(160, m_profile.nozzleTemp - 10), QString::fromUtf8(" °C"));
+        auto* step = spinI(1, 20, 5, QString::fromUtf8(" °C"));
+        f->addRow(QString::fromUtf8("Unten (heiß)"), hot);
+        f->addRow(QString::fromUtf8("Oben (kühl)"), cold);
+        f->addRow("Schritt", step);
+        auto* table = new QLabel;
+        table->setTextFormat(Qt::RichText);
+        f->addRow(QString::fromUtf8("Blöcke"), table);
+        auto* gen = new QPushButton(QString::fromUtf8("G-Code für den Turm speichern …"));
+        auto* prev = new QPushButton("Vorschau");
+        f->addRow(genRow(gen, prev));
+        connect(prev, &QPushButton::clicked, &dlg, [=, this] { preview(fw::temperatureTower(m_profile, hot->value(), cold->value(), step->value())); });
+        auto* best = new QComboBox;
+        auto* apply = new QPushButton(QString::fromUtf8("Übernehmen"));
+        auto* row = new QHBoxLayout;
+        row->addWidget(best, 1);
+        row->addWidget(apply);
+        f->addRow(QString::fromUtf8("Bester Block"), row);
+        auto refresh = [=, this] {
+            const auto cp = fw::temperatureTower(m_profile, hot->value(), cold->value(), step->value());
+            const int keep = best->currentData().toInt();
+            best->clear();
+            for (const auto& sct : cp.sections) best->addItem(QString::fromStdString(sct.label), static_cast<int>(sct.value));
+            const int idx = best->findData(keep ? keep : m_profile.nozzleTemp);
+            best->setCurrentIndex(idx >= 0 ? idx : 0);
+            table->setText(QString::fromUtf8("%1 Blöcke, %2 mm hoch").arg(cp.sections.size()).arg(cp.sections.back().z1, 0, 'f', 0));
+        };
+        refresh();
+        for (QSpinBox* sb : {hot, cold, step}) connect(sb, &QSpinBox::valueChanged, &dlg, refresh);
+        connect(gen, &QPushButton::clicked, &dlg, [=, this] {
+            const auto cp = fw::temperatureTower(m_profile, hot->value(), cold->value(), step->value());
+            sliceAndSave(cp, QString("temperaturturm_%1-%2.gcode").arg(hot->value()).arg(cold->value()));
+        });
+        connect(apply, &QPushButton::clicked, &dlg, [=, this] {
+            const int t = best->currentData().toInt();
+            m_profile.nozzleTemp = t;
+            m_profile.nozzleTempFirstLayer = t + 5;
+            saveProfile();
+            status->setText(QString::fromUtf8("Übernommen: Düse %1 °C, erste Schicht %2 °C.").arg(t).arg(t + 5));
+        });
+        tabs->addTab(w, makeIcon(Icon::Calibrate), "Temperatur");
+    }
+
+    // 2. Rueckzug
+    {
+        auto* w = new QWidget;
+        auto* f = new QFormLayout(w);
+        f->addRow(hint(QString::fromUtf8("Zwei Säulen, zwischen denen die Düse ständig hin und her fährt. Alle 5 mm wird der Rückzug länger "
+                                         "(Kerben an der linken Säule zählen). Nimm den kürzesten Abschnitt ohne Fäden.")));
+        auto* from = spinD(0, 10, 2, 0.5, 1, " mm");
+        auto* to = spinD(0.5, 12, 7, 0.5, 1, " mm");
+        auto* step = spinD(0.2, 3, 1, 0.1, 1, " mm");
+        f->addRow("Unten", from);
+        f->addRow("Oben", to);
+        f->addRow("Schritt", step);
+        auto* table = new QLabel;
+        table->setTextFormat(Qt::RichText);
+        f->addRow("Abschnitte", table);
+        auto* gen = new QPushButton(QString::fromUtf8("G-Code für den Rückzugstest speichern …"));
+        auto* prev = new QPushButton("Vorschau");
+        f->addRow(genRow(gen, prev));
+        connect(prev, &QPushButton::clicked, &dlg, [=, this] { preview(fw::retractionTest(m_profile, from->value(), to->value(), step->value())); });
+        auto* best = new QComboBox;
+        auto* apply = new QPushButton(QString::fromUtf8("Übernehmen"));
+        auto* row = new QHBoxLayout;
+        row->addWidget(best, 1);
+        row->addWidget(apply);
+        f->addRow(QString::fromUtf8("Bester Abschnitt"), row);
+        auto refresh = [=, this] {
+            const auto cp = fw::retractionTest(m_profile, from->value(), to->value(), step->value());
+            best->clear();
+            for (const auto& sct : cp.sections) best->addItem(QString::fromStdString(sct.label), sct.value);
+            table->setText(sectionList(cp));
+        };
+        refresh();
+        for (QDoubleSpinBox* sb : {from, to, step}) connect(sb, &QDoubleSpinBox::valueChanged, &dlg, refresh);
+        connect(gen, &QPushButton::clicked, &dlg, [=, this] {
+            const auto cp = fw::retractionTest(m_profile, from->value(), to->value(), step->value());
+            sliceAndSave(cp, "rueckzugstest.gcode");
+        });
+        connect(apply, &QPushButton::clicked, &dlg, [=, this] {
+            m_profile.retractLength = best->currentData().toDouble();
+            saveProfile();
+            status->setText(QString::fromUtf8("Übernommen: Rückzug %1 mm.").arg(m_profile.retractLength, 0, 'f', 1));
+        });
+        tabs->addTab(w, makeIcon(Icon::Calibrate), QString::fromUtf8("Rückzug"));
+    }
+
+    // 3. Fluss
+    {
+        auto* w = new QWidget;
+        auto* f = new QFormLayout(w);
+        const double expected = fw::flowCubeWall(m_profile);
+        f->addRow(hint(QString::fromUtf8("Ein hohler 20-mm-Würfel ohne Deckel mit genau zwei Wandlinien. Die Wand mit dem Messschieber "
+                                         "an mehreren Stellen messen und den Mittelwert eintragen. Soll: %1 mm.")
+                           .arg(QString::fromStdString(fw::formatNumber(expected, 2)))));
+        auto* gen = new QPushButton(QString::fromUtf8("G-Code für den Flusstest speichern …"));
+        auto* prev = new QPushButton("Vorschau");
+        f->addRow(genRow(gen, prev));
+        connect(prev, &QPushButton::clicked, &dlg, [=, this] { preview(fw::flowCube(m_profile)); });
+        auto* measured = spinD(0.2, 3, expected, 0.01, 2, " mm");
+        f->addRow("Gemessene Wand", measured);
+        auto* result = new QLabel;
+        f->addRow("Neuer Fluss", result);
+        auto* apply = new QPushButton(QString::fromUtf8("Übernehmen"));
+        f->addRow(apply);
+        auto refresh = [=, this] {
+            const double nf = fw::flowFromMeasurement(m_profile.flowPercent, expected, measured->value());
+            result->setText(QString::fromUtf8("<b>%1 %</b> (bisher %2 %)").arg(nf, 0, 'f', 1).arg(m_profile.flowPercent, 0, 'f', 1));
+        };
+        refresh();
+        connect(measured, &QDoubleSpinBox::valueChanged, &dlg, refresh);
+        connect(gen, &QPushButton::clicked, &dlg, [=, this] { sliceAndSave(fw::flowCube(m_profile), "flusstest.gcode"); });
+        connect(apply, &QPushButton::clicked, &dlg, [=, this] {
+            m_profile.flowPercent = std::round(fw::flowFromMeasurement(m_profile.flowPercent, expected, measured->value()) * 10) / 10;
+            saveProfile();
+            refresh();
+            measured->setValue(expected);
+            status->setText(QString::fromUtf8("Übernommen: Fluss %1 %.").arg(m_profile.flowPercent, 0, 'f', 1));
+        });
+        tabs->addTab(w, makeIcon(Icon::Calibrate), "Fluss");
+    }
+
+    // 4. E-Schritte
+    {
+        auto* w = new QWidget;
+        auto* f = new QFormLayout(w);
+        f->addRow(hint(QString::fromUtf8("Prüft, ob der Extruder wirklich so viel Filament fördert wie verlangt. "
+                                         "Bowden-Schlauch dranlassen, Filament 120 mm über dem Extrudereingang markieren, "
+                                         "Test-G-Code drucken (fördert 100 mm), dann den Abstand zur Markierung messen. "
+                                         "Ender 3 V2 ab Werk: 93 Schritte/mm (am Display unter Bewegung › Schritte/mm).")));
+        auto* gen = new QPushButton(QString::fromUtf8("Test-G-Code speichern …"));
+        f->addRow(gen);
+        auto* current = spinD(10, 2000, 93, 0.1, 2, " Schritte/mm");
+        auto* rest = spinD(0, 120, 20, 0.5, 1, " mm");
+        f->addRow("Aktuell im Drucker", current);
+        f->addRow(QString::fromUtf8("Rest bis zur Markierung"), rest);
+        auto* result = new QLabel;
+        f->addRow("Neue E-Schritte", result);
+        auto* save = new QPushButton(QString::fromUtf8("G-Code zum Speichern der E-Schritte …"));
+        f->addRow(save);
+        auto value = [=] { return fw::eStepsFromMeasurement(current->value(), 100, 120 - rest->value()); };
+        auto refresh = [=] {
+            result->setText(QString::fromUtf8("<b>%1</b> (gefördert %2 mm statt 100 mm)").arg(value(), 0, 'f', 2).arg(120 - rest->value(), 0, 'f', 1));
+        };
+        refresh();
+        connect(current, &QDoubleSpinBox::valueChanged, &dlg, refresh);
+        connect(rest, &QDoubleSpinBox::valueChanged, &dlg, refresh);
+        connect(gen, &QPushButton::clicked, &dlg, [=, this] {
+            const QString p = writeFile("E-Schritte-Test", "e-schritte-test.gcode", fw::eStepsTestGcode(m_profile.nozzleTemp, 100));
+            if (!p.isEmpty()) status->setText(QString::fromUtf8("Test-G-Code gespeichert: %1").arg(QFileInfo(p).fileName()));
+        });
+        connect(save, &QPushButton::clicked, &dlg, [=] {
+            const QString p = writeFile("E-Schritte speichern", "e-schritte-setzen.gcode", fw::eStepsSaveGcode(value()));
+            if (!p.isEmpty())
+                status->setText(QString::fromUtf8("Gespeichert: %1 – einmal „drucken“, dann sind die E-Schritte im Drucker gespeichert (M500).")
+                                    .arg(QFileInfo(p).fileName()));
+        });
+        tabs->addTab(w, makeIcon(Icon::Calibrate), "E-Schritte");
+    }
+    dlg.resize(560, 520);
+    dlg.exec();
+}
+
 // --- Druckgerecht pruefen -------------------------------------------------------------------
 
 void MainWindow::cmdPrintCheck()
@@ -1017,6 +1301,8 @@ void MainWindow::buildRibbon()
     m_previewAction->setCheckable(true);
     auto* aSave = act("G-Code\nspeichern", Icon::Save, QKeySequence("Ctrl+G"), [this] { cmdSaveGcode(); });
     auto* aSettings = act("Druckein-\nstellungen", Icon::Settings, {}, [this] { cmdPrintSettings(); });
+    auto* aCalibrate = act("Kalibrieren", Icon::Calibrate, {}, [this] { cmdCalibrate(); });
+    aCalibrate->setToolTip(QString::fromUtf8("Kalibrier-Assistent: Temperaturturm, Rückzugstest, Flusstest und E-Schritte – das Ergebnis direkt ins Profil übernehmen"));
     auto* aExitPrint = act("3D-Druck\nbeenden", Icon::Close, {}, [this] { exitPrintEnvironment(); });
     m_actExitPrint = aExitPrint; m_actSlice = aSlice; m_actSaveGcode = aSave;
 
@@ -1261,7 +1547,7 @@ void MainWindow::buildRibbon()
                                      makePanel("Arbeitselemente", {aWorkPlane, aWorkAxis}),
                                      makePanel("Muster", {aRectPat, aCircPat, aMirror})});
     m_ribbon->addTab(m_modelTabPage, "3D-Modell");
-    m_ribbon->addTab(makeRibbonPage({makePanel("Messen", {aMeasureTool}), makePanel("Eigenschaften", {aMeasure}), makePanel("3D-Druck", {aPrintCheck})}), QString::fromUtf8("Prüfen"));
+    m_ribbon->addTab(makeRibbonPage({makePanel("Messen", {aMeasureTool}), makePanel("Eigenschaften", {aMeasure}), makePanel("3D-Druck", {aPrintCheck, aCalibrate})}), QString::fromUtf8("Prüfen"));
     auto* aImportRibbon = act("Importieren", Icon::OpenDoc, {}, [this] { cmdImport(); });
     aImportRibbon->setToolTip(QString::fromUtf8("STEP- oder STL-Datei als Körper einfügen"));
     m_modelActions.push_back(aImportRibbon);

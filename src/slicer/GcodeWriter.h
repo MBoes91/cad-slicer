@@ -47,6 +47,8 @@ private:
     double m_seconds = 0;
     bool m_retracted = false;
     int m_fan = 0;
+    double m_retractLen = 0;   // aktuelle Rueckzugslaenge (Hoehen-Ereignis kann sie aendern)
+    double m_retractedBy = 0;
 };
 
 } // namespace fw

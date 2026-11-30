@@ -15,7 +15,8 @@ enum class HeightEventType {
     FanPercent,     // M106 S<value*2.55>
     SpeedPercent,   // M220 S<value>
     FlowPercent,    // M221 S<value>
-    CustomGcode     // freier G-Code
+    CustomGcode,    // freier G-Code
+    RetractLength   // Rueckzugslaenge in mm (z. B. fuer den Rueckzugstest)
 };
 const char* heightEventName(HeightEventType t);
 

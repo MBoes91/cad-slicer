@@ -1164,6 +1164,26 @@ void paint(Icon kind, QPainter& p)
         checkMark(p, QPolygonF({{41, 45}, {45.5, 50}, {53, 40}}), 3.4, Qt::white);
         break;
     }
+    case Icon::Calibrate: {
+        // Temperaturturm: drei Bloecke von warm (unten) nach kuehl (oben), daneben ein Thermometer
+        const Tone hot{QColor(255, 190, 170), QColor(236, 110, 84), QColor(190, 70, 50)};
+        const Tone mid{QColor(255, 226, 160), QColor(240, 176, 64), QColor(200, 132, 30)};
+        const Tone cool{QColor(190, 220, 255), QColor(110, 160, 228), QColor(70, 116, 188)};
+        const Iso s{QPointF(24, 34), 1.0};
+        shadow(p, s(8, 8, -20) + QPointF(0, 5), 18, 6);
+        isoBox(p, s, 0, 0, -20, 16, 16, 11, hot, 1.2);
+        isoBox(p, s, 0, 0, -9, 16, 16, 11, mid, 1.2);
+        isoBox(p, s, 0, 0, 2, 16, 16, 11, cool, 1.2);
+        // Thermometer
+        p.setPen(QPen(kInk, 1.4));
+        p.setBrush(QColor(250, 252, 255));
+        p.drawRoundedRect(QRectF(48, 8, 8, 38), 4, 4);
+        p.setBrush(kRed);
+        p.drawEllipse(QPointF(52, 50), 6, 6);
+        p.setPen(Qt::NoPen);
+        p.drawRect(QRectF(50.5, 22, 3, 26));
+        break;
+    }
     case Icon::ColorChange: {
         // Zweifarbiger Stapel: unten hell, oben rot, dazu ein Wechselpfeil
         const Tone red{QColor(250, 170, 160), QColor(222, 86, 72), QColor(176, 52, 42)};

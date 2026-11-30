@@ -69,6 +69,7 @@ target_link_libraries(formwerk_core PUBLIC ${OCC_CORE_LIBS} ${OCC_STL_LIB})
 # --- Slicer fuer den Ender 3 V2 ----------------------------------------------
 add_library(formwerk_slicer STATIC
   src/slicer/MeshSlicer.cpp
+  src/slicer/Calibration.cpp
   src/slicer/GcodeWriter.cpp
   src/slicer/Slicer.cpp
   src/slicer/Arrange.cpp

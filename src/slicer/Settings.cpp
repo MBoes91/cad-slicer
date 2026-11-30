@@ -19,6 +19,7 @@ const char* heightEventName(HeightEventType t)
     case HeightEventType::SpeedPercent: return "Geschwindigkeit";
     case HeightEventType::FlowPercent: return "Fluss";
     case HeightEventType::CustomGcode: return "Eigener G-Code";
+    case HeightEventType::RetractLength: return "Rückzugslänge";
     }
     return "?";
 }

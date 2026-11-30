@@ -72,6 +72,7 @@ Technik: C++17, Qt 6 (Oberfläche), OpenCascade (CAD-Kernel), Clipper (2D-Polygo
 - Rippe (offene Skizzenlinie mit Dicke bis zum Körper, parallel oder senkrecht zur Skizzenebene) und Flächenverjüngung (Seitenflächen um einen Winkel gegen die Zugrichtung neigen, feste Ebene wählbar)
 - Messen (Prüfen › Messen, M): Fläche, Kante oder Punkt anklicken; die zweite Auswahl zeigt Abstand, dX/dY/dZ und Winkel. Physikalische Eigenschaften mit Werkstoff (wird im Bauteil gespeichert), Volumen, Oberfläche, Masse, Schwerpunkt, Filamentbedarf und Kosten
 - Druckgerecht prüfen (Prüfen › Druckgerecht prüfen): färbt das Modell in der Drucklage ein – Überhänge orange, zu dünne Wände rot, knappe gelb, zu kleine Löcher lila, Auflage blau – mit Flächen, dünnster Stelle und Tipps; Grenzwerte einstellbar
+- Kalibrier-Assistent (Prüfen › Kalibrieren): Temperaturturm mit eingeprägten Temperaturen, Brücke und Überhang; Rückzugstest mit steigender Rückzugslänge (neues Höhen-Ereignis „Rückzugslänge“); Flusstest-Würfel; E-Schritte-Test. Jeweils G-Code speichern oder in der Vorschau ansehen und das Ergebnis mit einem Klick ins Profil übernehmen
 - Skizze: Erstellungsarten wie in Inventor (Rechteck zwei/drei Punkte und vom Mittelpunkt, Kreis tangential, Bogen drei Punkte/tangential, Polygon ein-/umschrieben), Bemaßung hängt an der Maus, Profilbereiche bei verzweigten Skizzen anklickbar
 - Brim, Gitter- oder Linien-Füllung, Z-Naht hinten, eigene Temperaturen für die erste Schicht
 - Schätzung von Druckzeit, Filamentlänge, Gewicht und Kosten
