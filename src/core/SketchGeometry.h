@@ -13,14 +13,20 @@ struct SkPoint {
     bool center = false; // Mittelpunkt (Skizzenpunkt fuer Bohrungen), bleibt auch ohne Geometrie erhalten
 };
 
-enum class SkType { Line, Circle, Arc };
+// Ellipse: p0 = Mitte, p1 = Ende der Hauptachse, r = Nebenradius.
+// Spline: glatte Kurve durch pts (p0 = erster, p1 = letzter Punkt; p0 == p1 = geschlossen).
+enum class SkType { Line, Circle, Arc, Ellipse, Spline };
 
 struct SkEntity {
     SkType type = SkType::Line;
     int p0 = -1, p1 = -1, p2 = -1; // Linie: p0-p1. Kreis: p0 = Mitte. Bogen: p0 = Mitte, p1 = Start, p2 = Ende (gegen Uhrzeigersinn)
     double r = 0;                   // nur Kreis (Bogen: Radius ergibt sich aus den Punkten)
     bool construction = false;
+    std::vector<int> pts;           // nur Spline: Stuetzpunkte
 };
+// Linie, Kreis und Bogen nehmen an Abhaengigkeiten und Bemassungen teil, Ellipse und Spline nur ueber ihre Punkte
+inline bool isConstrainable(const SkEntity& e) { return e.type == SkType::Line || e.type == SkType::Circle || e.type == SkType::Arc; }
+inline bool hasRadiusVar(const SkEntity& e) { return e.type == SkType::Circle || e.type == SkType::Ellipse; }
 
 enum class ConType {
     Coincident,     // a, b: Punkte
@@ -78,6 +84,8 @@ public:
     int addLine(int p0, int p1, bool construction = false);
     int addCircle(int center, double r, bool construction = false);
     int addArc(int center, int start, int end, bool construction = false);
+    int addEllipse(int center, int majorEnd, double minorRadius, bool construction = false);
+    int addSpline(const std::vector<int>& pts, bool construction = false);
     int addConstraint(const SkConstraint& c);
 
     // Loest das Gleichungssystem ausgehend vom aktuellen Zustand

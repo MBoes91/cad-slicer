@@ -46,6 +46,7 @@ add_library(formwerk_core STATIC
   src/core/ModifyFeatures.cpp
   src/core/Thread.cpp
   src/core/WorkFeatures.cpp
+  src/core/SketchOps.cpp
   src/core/ImportFeature.cpp
   src/core/Split.cpp
   src/core/PrintPlacement.cpp)

@@ -5,6 +5,7 @@
 #include "core/PrintPlacement.h"
 #include "core/Thread.h"
 #include "core/WorkFeatures.h"
+#include "core/SketchOps.h"
 #include <BRepPrimAPI_MakeCylinder.hxx>
 #include <BRepAlgoAPI_Fuse.hxx>
 #include <BRepAlgoAPI_Cut.hxx>
@@ -985,6 +986,118 @@ static void testWorkFeatures()
     CHECK(std::abs(volume(copy.body()) - v2) < 2.0);
 }
 
+static double faceArea(const TopoDS_Shape& s)
+{
+    GProp_GProps p;
+    BRepGProp::SurfaceProperties(s, p);
+    return p.Mass();
+}
+
+static void testSketchTools()
+{
+    using namespace fw;
+    auto P = [](const SketchGeometry& g, int i) { return g.points[static_cast<size_t>(i)]; };
+    {   // Stutzen am Kreuz: rechte Haelfte weg
+        SketchGeometry g;
+        const int a = g.addLine(g.addPoint(-10, 0), g.addPoint(10, 0));
+        g.addLine(g.addPoint(0, -10), g.addPoint(0, 10));
+        CHECK(trimEntity(g, a, 5, 0));
+        CHECK(g.entities.size() == 2);
+        const auto& e = g.entities[0];
+        CHECK(std::abs(P(g, e.p0).x + 10) < 1e-6 && std::abs(P(g, e.p1).x) < 1e-6);
+    }
+    {   // Stutzen in der Mitte: zwei Stuecke bleiben
+        SketchGeometry g;
+        const int a = g.addLine(g.addPoint(-10, 0), g.addPoint(10, 0));
+        g.addLine(g.addPoint(-5, -5), g.addPoint(-5, 5));
+        g.addLine(g.addPoint(5, -5), g.addPoint(5, 5));
+        CHECK(trimEntity(g, a, 0, 0));
+        CHECK(g.entities.size() == 4);
+    }
+    {   // Kreis an einer Geraden stutzen -> untere Haelfte bleibt als Bogen
+        SketchGeometry g;
+        const int c = g.addCircle(g.addPoint(0, 0), 5);
+        g.addLine(g.addPoint(-10, 0), g.addPoint(10, 0));
+        CHECK(trimEntity(g, c, 0, 5));
+        const auto& e = g.entities[0];
+        CHECK(e.type == SkType::Arc);
+        const auto poly = entityPolyline(g, 0, 8);
+        CHECK(!poly.empty() && poly[4].second < -4.9);
+    }
+    {   // Dehnen bis zur senkrechten Linie
+        SketchGeometry g;
+        const int a = g.addLine(g.addPoint(0, 0), g.addPoint(5, 0));
+        g.addLine(g.addPoint(10, -5), g.addPoint(10, 5));
+        CHECK(extendEntity(g, a, 4, 0));
+        CHECK(std::abs(P(g, g.entities[0].p1).x - 10) < 1e-6);
+    }
+    {   // Versatz eines Rechtecks nach aussen
+        Sketch sk("S", SketchPlane::XY);
+        const auto r = sk.addRectangle(0, 0, 20, 10);
+        auto& g = sk.geometry();
+        double used = 0;
+        const auto made = offsetChain(g, r.lines[0], 10, -5, 2.0, &used);
+        CHECK(made.size() == 4);
+        CHECK(std::abs(used - 2) < 1e-9);
+        double x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9;
+        for (int e : made)
+            for (int p : {g.entities[static_cast<size_t>(e)].p0, g.entities[static_cast<size_t>(e)].p1}) {
+                x0 = std::min(x0, P(g, p).x); x1 = std::max(x1, P(g, p).x);
+                y0 = std::min(y0, P(g, p).y); y1 = std::max(y1, P(g, p).y);
+            }
+        CHECK(std::abs(x0 + 2) < 1e-6 && std::abs(x1 - 22) < 1e-6 && std::abs(y0 + 2) < 1e-6 && std::abs(y1 - 12) < 1e-6);
+        // Rahmen: aeussere minus innere Flaeche
+        CHECK(std::abs(faceArea(sk.profile()) - (24.0 * 14 - 20.0 * 10)) < 1e-3);
+    }
+    {   // Spiegeln an der Y-Achse
+        SketchGeometry g;
+        const int m = g.addLine(g.addPoint(0, -10), g.addPoint(0, 10), true);
+        const int l = g.addLine(g.addPoint(1, 1), g.addPoint(3, 4));
+        const auto made = mirrorEntities(g, {l, m}, m);
+        CHECK(made.size() == 1);
+        const auto& e = g.entities[static_cast<size_t>(made[0])];
+        CHECK(std::abs(P(g, e.p0).x + 1) < 1e-9 && std::abs(P(g, e.p1).x + 3) < 1e-9 && std::abs(P(g, e.p1).y - 4) < 1e-9);
+    }
+    {   // Rundes Muster: 4 Kreise
+        SketchGeometry g;
+        const int c = g.addCircle(g.addPoint(10, 0), 1);
+        const auto made = circPatternEntities(g, {c}, 0, 0, 4, 360);
+        CHECK(made.size() == 3);
+        const auto& e = g.entities[static_cast<size_t>(made[0])];
+        CHECK(std::abs(P(g, e.p0).x) < 1e-9 && std::abs(P(g, e.p0).y - 10) < 1e-9);
+        const auto rect = rectPatternEntities(g, {c}, 3, 5, 0, 2, 0, 5);
+        CHECK(rect.size() == 5);
+    }
+    {   // Ellipse und geschlossener Spline als Profil, Speichern und Laden
+        PartDocument doc;
+        auto sk = std::make_shared<Sketch>("Skizze1", SketchPlane::XY);
+        auto& g = sk->geometry();
+        g.addEllipse(g.addPoint(0, 0), g.addPoint(10, 0), 5);
+        doc.addFeature(sk);
+        CHECK(std::abs(faceArea(sk->profile()) - M_PI * 50) < 1e-3);
+        const int a = g.addPoint(30, 0), b = g.addPoint(40, 5), c = g.addPoint(30, 10), d = g.addPoint(20, 5);
+        g.addSpline({a, b, c, d, a});
+        const double area = faceArea(sk->profile());
+        CHECK(area > M_PI * 50 + 50 && area < M_PI * 50 + 200);
+        auto ex = std::make_shared<ExtrudeFeature>("Extrusion1", sk, 2.0);
+        doc.addFeature(ex);
+        CHECK(doc.recompute());
+        PartDocument copy;
+        std::string err;
+        CHECK(copy.fromText(doc.toText(), &err));
+        CHECK(copy.toText() == doc.toText());
+        CHECK(copy.recompute());
+        CHECK(std::abs(volume(copy.body()) - area * 2) < 0.05);
+        // offener Spline als Teil einer Kontur: Spline + Linie
+        Sketch s2("S2", SketchPlane::XY);
+        auto& h = s2.geometry();
+        const int p0 = h.addPoint(0, 0), p1 = h.addPoint(10, 5), p2 = h.addPoint(20, 0);
+        h.addSpline({p0, p1, p2});
+        h.addLine(p2, p0);
+        CHECK(faceArea(s2.profile()) > 50);
+    }
+}
+
 int main()
 {
     testParameters();
@@ -999,6 +1112,7 @@ int main()
     testCancel();
     testSupports();
     testProfilesAndEvents();
+    testSketchTools();
     testWorkFeatures();
     testThread();
     testPlacement();

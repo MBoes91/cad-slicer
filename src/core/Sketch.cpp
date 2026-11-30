@@ -1,5 +1,9 @@
 #include "core/Sketch.h"
 #include "core/WorkFeatures.h"
+#include "core/SketchOps.h"
+
+#include <GeomAPI.hxx>
+#include <Geom_Curve.hxx>
 
 #include <BRepAlgoAPI_Cut.hxx>
 #include <BRepAlgoAPI_Splitter.hxx>
@@ -169,6 +173,13 @@ TopoDS_Edge makeEdge(const gp_Ax3& ax, const SketchGeometry& g, const SkEntity& 
         Handle(Geom_TrimmedCurve) arc = GC_MakeArcOfCircle(gp_Circ(a2, r), toWorld(ax, P[e.p1].x, P[e.p1].y),
                                                            toWorld(ax, P[e.p2].x, P[e.p2].y), true).Value();
         TopoDS_Edge edge = BRepBuilderAPI_MakeEdge(arc);
+        if (reversed) edge.Reverse();
+        return edge;
+    }
+    case SkType::Ellipse:
+    case SkType::Spline: {
+        Handle(Geom_Curve) c = GeomAPI::To3d(entityCurve2d(g, e), gp_Pln(ax));
+        TopoDS_Edge edge = BRepBuilderAPI_MakeEdge(c);
         if (reversed) edge.Reverse();
         return edge;
     }
@@ -368,7 +379,7 @@ TopoDS_Shape Sketch::simpleProfile() const
     for (size_t i = 0; i < g.entities.size(); ++i) {
         const auto& e = g.entities[i];
         if (e.construction) continue;
-        if (e.type == SkType::Circle) {
+        if (e.type == SkType::Circle || e.type == SkType::Ellipse || (e.type == SkType::Spline && e.p0 == e.p1)) {
             wires.push_back(BRepBuilderAPI_MakeWire(makeEdge(ax, g, e)));
         } else {
             edges.push_back({static_cast<int>(i), clusterOf(e.p1 >= 0 && e.type == SkType::Arc ? e.p1 : e.p0),

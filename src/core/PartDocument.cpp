@@ -366,9 +366,15 @@ std::string PartDocument::toText(bool embedImports) const
             const auto& g = s->geometry();
             for (size_t i = 1; i < g.points.size(); ++i)
                 o << "pt = " << g.points[i].x << ';' << g.points[i].y << (g.points[i].center ? ";1" : "") << '\n';
-            for (const auto& e : g.entities)
+            for (const auto& e : g.entities) {
                 o << "ent = " << static_cast<int>(e.type) << ';' << e.p0 << ';' << e.p1 << ';' << e.p2 << ';'
-                  << e.r << ';' << (e.construction ? 1 : 0) << '\n';
+                  << e.r << ';' << (e.construction ? 1 : 0);
+                if (!e.pts.empty()) {
+                    o << ';';
+                    for (size_t k = 0; k < e.pts.size(); ++k) o << (k ? "," : "") << e.pts[k];
+                }
+                o << '\n';
+            }
             for (const auto& c : g.constraints) {
                 o << "con = " << static_cast<int>(c.type) << ';' << c.a << ';' << c.b << ';' << c.value << ';'
                   << c.value2 << ';' << (c.driving ? 1 : 0) << ';' << c.labelX << ';' << c.labelY;
@@ -491,6 +497,12 @@ bool PartDocument::fromText(const std::string& text, std::string* error)
                     e.p0 = idx(1); e.p1 = idx(2); e.p2 = idx(3);
                     e.r = num(parts.at(4));
                     e.construction = idx(5) != 0;
+                    if (parts.size() > 6 && !parts[6].empty())
+                        for (const auto& v : split(parts[6], ',')) {
+                            const int pi = static_cast<int>(num(v));
+                            if (pi < 0 || pi >= static_cast<int>(g.points.size())) throw std::invalid_argument("Punktindex ungültig");
+                            e.pts.push_back(pi);
+                        }
                     for (int pi : {e.p0, e.p1, e.p2})
                         if (pi >= static_cast<int>(g.points.size())) throw std::invalid_argument("Punktindex ungültig");
                     g.entities.push_back(e);

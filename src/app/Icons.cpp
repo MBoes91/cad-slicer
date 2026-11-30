@@ -1146,6 +1146,91 @@ void paint(Icon kind, QPainter& p)
         dot(p, {32, 60}, 3.2);
         break;
     }
+    case Icon::Spline: {
+        QPainterPath path(QPointF(8, 48));
+        path.cubicTo(QPointF(16, 6), QPointF(30, 12), QPointF(34, 32));
+        path.cubicTo(QPointF(38, 52), QPointF(52, 56), QPointF(57, 16));
+        sketchPen(p);
+        p.drawPath(path);
+        for (const QPointF& q : {QPointF(8, 48), QPointF(22, 18), QPointF(34, 32), QPointF(48, 46), QPointF(57, 16)}) vertex(p, q, 2.8);
+        break;
+    }
+    case Icon::Ellipse:
+        sketchPen(p);
+        p.drawEllipse(QPointF(32, 32), 25, 14);
+        p.setPen(QPen(kConstr, 1.4, Qt::DashLine));
+        p.drawLine(QPointF(32, 32), QPointF(57, 32));
+        p.drawLine(QPointF(32, 32), QPointF(32, 18));
+        vertex(p, {32, 32}, 2.4);
+        dot(p, {57, 32}, 3.0);
+        break;
+    case Icon::Trim:
+        sketchPen(p);
+        p.drawLine(QPointF(20, 6), QPointF(20, 58));
+        p.drawLine(QPointF(44, 6), QPointF(44, 58));
+        p.drawLine(QPointF(6, 32), QPointF(20, 32));
+        p.setPen(QPen(kRed, 2.4, Qt::DashLine, Qt::RoundCap));
+        p.drawLine(QPointF(20, 32), QPointF(44, 32));
+        p.drawLine(QPointF(44, 32), QPointF(58, 32));
+        cross(p, {32, 32}, 6, 3.2, kRed);
+        break;
+    case Icon::Extend:
+        sketchPen(p);
+        p.drawLine(QPointF(52, 6), QPointF(52, 58));
+        p.drawLine(QPointF(8, 32), QPointF(28, 32));
+        p.setPen(QPen(kAmber, 2.6, Qt::DashLine, Qt::RoundCap));
+        p.drawLine(QPointF(28, 32), QPointF(50, 32));
+        arrow(p, {30, 44}, {48, 44}, 4.5);
+        vertex(p, {8, 32});
+        dot(p, {52, 32}, 3.0);
+        break;
+    case Icon::Offset: {
+        sketchPen(p);
+        QPainterPath a(QPointF(8, 56));
+        a.lineTo(8, 30);
+        a.arcTo(QRectF(8, 14, 32, 32), 180, -90);
+        a.lineTo(56, 14);
+        p.drawPath(a);
+        p.setPen(QPen(kAmber, 2.6, Qt::SolidLine, Qt::RoundCap));
+        QPainterPath b(QPointF(20, 56));
+        b.lineTo(20, 30);
+        b.arcTo(QRectF(20, 26, 8, 8), 180, -90);
+        b.lineTo(56, 26);
+        p.drawPath(b);
+        p.setPen(QPen(kInk, 1.0));
+        p.drawLine(QPointF(8, 44), QPointF(20, 44));
+        break;
+    }
+    case Icon::SketchMirror: {
+        p.setPen(QPen(kConstr, 1.6, Qt::DashDotLine));
+        p.drawLine(QPointF(32, 4), QPointF(32, 60));
+        sketchPen(p);
+        const QPolygonF tri({{26, 14}, {26, 50}, {8, 46}});
+        p.drawPolygon(tri);
+        sketchPen(p, 2.4, Qt::SolidLine, kAmber);
+        p.drawPolygon(QPolygonF({{38, 14}, {38, 50}, {56, 46}}));
+        for (const QPointF& q : tri) vertex(p, q, 2.4);
+        break;
+    }
+    case Icon::SketchRectPattern:
+        for (int i = 0; i < 3; ++i)
+            for (int j = 0; j < 2; ++j) {
+                sketchPen(p, 2.2, Qt::SolidLine, i == 0 && j == 0 ? kSketch : kAmber);
+                p.drawRect(QRectF(6 + i * 19, 14 + j * 21, 13, 13));
+            }
+        vertex(p, {6, 14}, 2.4);
+        break;
+    case Icon::SketchCircPattern:
+        p.setPen(QPen(kConstr, 1.2, Qt::DashLine));
+        p.setBrush(Qt::NoBrush);
+        p.drawEllipse(QPointF(32, 32), 20, 20);
+        for (int k = 0; k < 6; ++k) {
+            const QPointF c(32 + 20 * std::cos(k * M_PI / 3 - M_PI / 2), 32 + 20 * std::sin(k * M_PI / 3 - M_PI / 2));
+            sketchPen(p, 2.2, Qt::SolidLine, k == 0 ? kSketch : kAmber);
+            p.drawEllipse(c, 6, 6);
+        }
+        vertex(p, {32, 32}, 2.6);
+        break;
     case Icon::Undo:
     case Icon::Redo: {
         p.save();

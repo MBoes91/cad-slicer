@@ -4,6 +4,7 @@
 
 #include <QPolygonF>
 #include <QWidget>
+#include <set>
 
 #include <array>
 #include <functional>
@@ -17,7 +18,8 @@ class SketchCanvas : public QWidget {
 public:
     enum class Tool {
         Select, Line, Rectangle, Circle, Arc, Point, Polygon, Slot, SketchFillet, Dimension,
-        Coincident, Horizontal, Vertical, Parallel, Perpendicular, Tangent, Equal, Fix, Midpoint
+        Coincident, Horizontal, Vertical, Parallel, Perpendicular, Tangent, Equal, Fix, Midpoint,
+        Spline, Ellipse, Trim, Extend, Offset, Mirror, RectPattern, CircPattern
     };
 
     explicit SketchCanvas(QWidget* parent = nullptr);
@@ -36,6 +38,8 @@ public:
     void setTool(Tool t);
     Tool tool() const { return m_tool; }
     void toggleConstruction();
+    // Mehrfachauswahl (Strg+Klick oder Rahmen im Werkzeug Auswaehlen)
+    const std::set<int>& selectedEntities() const { return m_multi; }
     void deleteSelection();
     void fit();
     void setShowConstraints(bool on) { m_showConstraints = on; update(); }
@@ -112,6 +116,15 @@ private:
     bool arcPreview(const QPointF& m, QPointF& center, double& r, double& a0, double& sweep) const;
     void slotTo(const QPointF& sketchSide);
     bool filletCorner(int point, double r, const std::string& expr);
+    void finishSpline(bool closed);
+    // Spiegeln/Muster: Schritt 2 (nach der Auswahl)
+    void copyStep(const Hit& h);
+    bool isCopyTool() const { return m_tool == Tool::Mirror || m_tool == Tool::RectPattern || m_tool == Tool::CircPattern; }
+    std::set<int> m_multi;          // gewaehlte Entitaeten
+    bool m_copyStep2 = false;       // Auswahl abgeschlossen, jetzt Spiegellinie/Mittelpunkt
+    bool m_banding = false;
+    QPointF m_bandStart;
+    int m_offsetEntity = -1;        // Versatz: angeklickte Kette
     int m_polySides = 6;
     int m_rectMode = 0, m_circleMode = 0, m_arcMode = 1, m_polyMode = 0;
     QPointF m_rectDir;        // drei Punkte Mittelpunkt: Seitenmitte

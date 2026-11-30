@@ -76,6 +76,27 @@ int SketchGeometry::addArc(int center, int start, int end, bool construction)
     return static_cast<int>(entities.size()) - 1;
 }
 
+int SketchGeometry::addEllipse(int center, int majorEnd, double minorRadius, bool construction)
+{
+    SkEntity e;
+    e.type = SkType::Ellipse;
+    e.p0 = center; e.p1 = majorEnd; e.r = minorRadius;
+    e.construction = construction;
+    entities.push_back(e);
+    return static_cast<int>(entities.size()) - 1;
+}
+
+int SketchGeometry::addSpline(const std::vector<int>& pts, bool construction)
+{
+    SkEntity e;
+    e.type = SkType::Spline;
+    e.pts = pts;
+    e.p0 = pts.front(); e.p1 = pts.back();
+    e.construction = construction;
+    entities.push_back(e);
+    return static_cast<int>(entities.size()) - 1;
+}
+
 int SketchGeometry::addConstraint(const SkConstraint& c)
 {
     constraints.push_back(c);
@@ -85,7 +106,7 @@ int SketchGeometry::addConstraint(const SkConstraint& c)
 double SketchGeometry::radius(int e) const
 {
     const auto& en = entities[static_cast<size_t>(e)];
-    if (en.type == SkType::Circle) return en.r;
+    if (hasRadiusVar(en)) return en.r;
     const auto& c = points[static_cast<size_t>(en.p0)];
     const auto& s = points[static_cast<size_t>(en.p1)];
     return std::hypot(s.x - c.x, s.y - c.y);
@@ -97,7 +118,7 @@ std::vector<double> SketchGeometry::state() const
     std::vector<double> x;
     x.reserve(points.size() * 2 + entities.size());
     for (const auto& p : points) { x.push_back(p.x); x.push_back(p.y); }
-    for (const auto& e : entities) if (e.type == SkType::Circle) x.push_back(e.r);
+    for (const auto& e : entities) if (hasRadiusVar(e)) x.push_back(e.r);
     return x;
 }
 
@@ -105,7 +126,7 @@ void SketchGeometry::setState(const std::vector<double>& x)
 {
     size_t k = 0;
     for (auto& p : points) { p.x = x[k++]; p.y = x[k++]; }
-    for (auto& e : entities) if (e.type == SkType::Circle) e.r = x[k++];
+    for (auto& e : entities) if (hasRadiusVar(e)) e.r = x[k++];
 }
 
 namespace {
@@ -140,7 +161,7 @@ std::vector<double> SketchGeometry::residuals(const std::vector<double>& x, cons
     View v{x, entities, std::vector<int>(entities.size(), -1)};
     size_t k = points.size() * 2;
     for (size_t i = 0; i < entities.size(); ++i)
-        if (entities[i].type == SkType::Circle) v.radiusIndex[i] = static_cast<int>(k++);
+        if (hasRadiusVar(entities[i])) v.radiusIndex[i] = static_cast<int>(k++);
 
     std::vector<double> f;
     // Ursprung fest
@@ -400,7 +421,7 @@ SolveResult SketchGeometry::solveImpl(int dragPoint, double dragX, double dragY)
     }
     // Kreisradien muessen positiv bleiben
     setState(x);
-    for (auto& e : entities) if (e.type == SkType::Circle) e.r = std::abs(e.r);
+    for (auto& e : entities) if (hasRadiusVar(e)) e.r = std::abs(e.r);
 
     res.residual = std::sqrt(err);
     res.status = res.residual < 1e-6 ? SolveStatus::Ok : SolveStatus::Conflict;
@@ -493,6 +514,7 @@ void SketchGeometry::purgeUnusedPoints()
     for (size_t i = 0; i < points.size(); ++i) if (points[i].center) used[i] = 1;
     for (const auto& e : entities) {
         for (int p : {e.p0, e.p1, e.p2}) if (p >= 0) used[static_cast<size_t>(p)] = 1;
+        for (int p : e.pts) used[static_cast<size_t>(p)] = 1;
     }
     // Punkte, die nur noch in Abhaengigkeiten vorkommen, werden mit entfernt
     std::vector<int> map(points.size(), -1);
@@ -518,7 +540,10 @@ void SketchGeometry::purgeUnusedPoints()
     }
     constraints = kept;
     for (auto& e : entities)
+    {
         for (int* p : {&e.p0, &e.p1, &e.p2}) if (*p >= 0) *p = map[static_cast<size_t>(*p)];
+        for (int& p : e.pts) p = map[static_cast<size_t>(p)];
+    }
     points = np;
 }
 

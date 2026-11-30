@@ -104,7 +104,8 @@ QWidget* makePanel(const QString& title, const QList<QAction*>& actions)
         b->setIconSize(QSize(32, 32));
         b->setAutoRaise(true);
         b->setMinimumWidth(64);
-        if (a->menu()) { b->setPopupMode(QToolButton::MenuButtonPopup); b->setMinimumWidth(88); } // Erstellungsarten wie in Inventor
+        if (a->menu()) { b->setPopupMode(QToolButton::MenuButtonPopup); b->setMinimumWidth(80); } // Erstellungsarten wie in Inventor
+        if (a->text().contains("fertig")) b->setMinimumWidth(b->sizeHint().width()); // nie abkuerzen
         row->addWidget(b);
     }
     v->addLayout(row);
@@ -116,7 +117,7 @@ QWidget* makePanel(const QString& title, const QList<QAction*>& actions)
 }
 
 // Kleine Symbole in Zeilen (wie die Abhaengigkeiten in Inventor), Text als Tooltip
-QWidget* makeSmallPanel(const QString& title, const QList<QAction*>& actions, int rows = 3)
+QWidget* makeSmallPanel(const QString& title, const QList<QAction*>& actions, int rows = 3, bool withText = false)
 {
     auto* panel = new QWidget;
     auto* v = new QVBoxLayout(panel);
@@ -129,8 +130,12 @@ QWidget* makeSmallPanel(const QString& title, const QList<QAction*>& actions, in
         QAction* a = actions[i];
         auto* b = new QToolButton;
         b->setDefaultAction(a);
-        b->setToolButtonStyle(Qt::ToolButtonIconOnly);
+        b->setToolButtonStyle(withText ? Qt::ToolButtonTextBesideIcon : Qt::ToolButtonIconOnly);
         b->setIconSize(QSize(20, 20));
+        if (withText) {
+            b->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+            a->setText(QString(a->text()).replace("-\n", "").replace("\n", " "));
+        }
         b->setAutoRaise(true);
         if (a->toolTip().isEmpty() || a->toolTip() == a->text()) a->setToolTip(QString(a->text()).replace('\n', ' '));
         grid->addWidget(b, i % rows, i / rows);
@@ -741,6 +746,23 @@ void MainWindow::buildRibbon()
     variants(sPolygon, SketchCanvas::Tool::Polygon, {
         {QString::fromUtf8("Polygon einbeschrieben (Ecken auf dem Kreis)"), makeIcon(Icon::Polygon), 0},
         {QString::fromUtf8("Polygon umschrieben (Seiten berühren den Kreis)"), makeIcon(Icon::PolygonOut), 1}});
+    auto* sSpline = tool("Spline", makeIcon(Icon::Spline), SketchCanvas::Tool::Spline);
+    sSpline->setToolTip(QString::fromUtf8("Spline: glatte Kurve durch Punkte (Doppelklick beendet, Klick auf den ersten Punkt schließt)"));
+    // Ellipse steht wie in Inventor unter "Kreis"
+    {
+        auto* ea = sCircle->menu()->addAction(makeIcon(Icon::Ellipse), QString::fromUtf8("Ellipse"));
+        connect(ea, &QAction::triggered, this, [this] { m_canvas->setTool(SketchCanvas::Tool::Ellipse); m_canvas->setFocus(); });
+    }
+    auto* sTrim = tool("Stutzen", makeIcon(Icon::Trim), SketchCanvas::Tool::Trim, "X");
+    auto* sExtend = tool("Dehnen", makeIcon(Icon::Extend), SketchCanvas::Tool::Extend);
+    auto* sOffset = tool("Versatz", makeIcon(Icon::Offset), SketchCanvas::Tool::Offset, "O");
+    sOffset->setToolTip(QString::fromUtf8("Versatz: Kontur im Abstand kopieren (O)"));
+    auto* sMirror = tool("Spiegeln", makeIcon(Icon::SketchMirror), SketchCanvas::Tool::Mirror);
+    sMirror->setToolTip(QString::fromUtf8("Spiegeln: Geometrie wählen, dann Spiegellinie anklicken"));
+    auto* sRectPat = tool("Rechteckig", makeIcon(Icon::SketchRectPattern), SketchCanvas::Tool::RectPattern);
+    sRectPat->setToolTip(QString::fromUtf8("Rechteckiges Muster: Geometrie wählen, Enter, Anzahl und Abstand"));
+    auto* sCircPat = tool("Rund", makeIcon(Icon::SketchCircPattern), SketchCanvas::Tool::CircPattern);
+    sCircPat->setToolTip(QString::fromUtf8("Rundes Muster: Geometrie wählen, Enter, Mittelpunkt anklicken"));
     auto* sDim = tool("Bemaßung", makeIcon(Icon::Dim), SketchCanvas::Tool::Dimension, "D");
     auto* cCoin = tool("Koinzident", makeIcon(Icon::Coincident), SketchCanvas::Tool::Coincident);
     auto* cH = tool("Horizontal", makeIcon(Icon::Horizontal), SketchCanvas::Tool::Horizontal);
@@ -804,11 +826,12 @@ void MainWindow::buildRibbon()
     m_ribbon->setDocumentMode(true);
 
     // Kontextuelle Register stehen wie in Inventor ganz vorne
-    m_sketchPage = makeRibbonPage({makePanel("Erstellen", {sSelect, sLine, sRect, sCircle, sArc, sPolygon, sSlot, sPoint}),
-                                   makePanel("Ändern", {sFillet}),
+    m_sketchPage = makeRibbonPage({makePanel("Erstellen", {sSelect, sLine, sRect, sCircle, sArc, sPolygon, sSlot, sSpline, sPoint}),
+                                   makeSmallPanel("Ändern", {sTrim, sExtend, sOffset, sFillet}, 3, true),
+                                   makeSmallPanel("Muster", {sRectPat, sCircPat, sMirror}, 3, true),
                                    makePanel("Bemaßung", {sDim}),
                                    makeSmallPanel("Abhängig machen", {cCoin, cH, cV, cPar, cPerp, cTan, cEq, cFix, cMid}),
-                                   makePanel("Format", {sConstr, sShow}),
+                                   makeSmallPanel("Format", {sConstr, sShow}, 3, true),
                                    makePanel("Beenden", {sFinish, sCancel})});
     m_ribbon->addTab(m_sketchPage, "Skizze");
 

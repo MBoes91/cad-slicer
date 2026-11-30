@@ -9,6 +9,12 @@
 
 #include "app/PropertyPanel.h"
 #include "core/Expression.h"
+#include "core/SketchOps.h"
+#include <QDialogButtonBox>
+#include <QDoubleSpinBox>
+#include <QFormLayout>
+#include <QLabel>
+#include <QSpinBox>
 #include <QKeyEvent>
 #include <QMessageBox>
 #include <QMouseEvent>
@@ -71,6 +77,52 @@ QString glyph(ConType t)
 
 } // namespace
 
+namespace {
+
+// Anzahl und Abstaende fuer Skizzenmuster
+bool patternDialog(QWidget* parent, bool circular, int& n1, double& s1, int& n2, double& s2, double& angle)
+{
+    QDialog dlg(parent);
+    dlg.setWindowTitle(circular ? QString::fromUtf8("Rundes Muster") : QString::fromUtf8("Rechteckiges Muster"));
+    auto* form = new QFormLayout(&dlg);
+    auto spin = [&](int v) { auto* b = new QSpinBox; b->setRange(1, 500); b->setValue(v); return b; };
+    auto dbl = [&](double v, const QString& suffix, double lo, double hi) {
+        auto* b = new QDoubleSpinBox; b->setRange(lo, hi); b->setDecimals(3); b->setValue(v); b->setSuffix(suffix); return b;
+    };
+    QSpinBox *c1 = spin(n1), *c2 = spin(n2);
+    QDoubleSpinBox *d1 = dbl(s1, " mm", -10000, 10000), *d2 = dbl(s2, " mm", -10000, 10000);
+    QDoubleSpinBox* ang = dbl(angle, QString::fromUtf8(" °"), 1, 360);
+    if (circular) {
+        c1->setMinimum(2);
+        form->addRow("Anzahl", c1);
+        form->addRow("Winkel", ang);
+        form->addRow(new QLabel(QString::fromUtf8("360° = gleichmäßig rundum")));
+    } else {
+        form->addRow("Anzahl in X", c1);
+        form->addRow("Abstand in X", d1);
+        form->addRow("Anzahl in Y", c2);
+        form->addRow("Abstand in Y", d2);
+    }
+    auto* bb = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+    QObject::connect(bb, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
+    QObject::connect(bb, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+    form->addRow(bb);
+    if (dlg.exec() != QDialog::Accepted) return false;
+    n1 = c1->value(); n2 = c2->value(); s1 = d1->value(); s2 = d2->value(); angle = ang->value();
+    return true;
+}
+
+double distToPolyline(const QPointF& screen, const std::vector<std::pair<double, double>>& poly,
+                      const std::function<QPointF(double, double)>& toScreen)
+{
+    double d = 1e9;
+    for (size_t k = 1; k < poly.size(); ++k)
+        d = std::min(d, distToSegment(screen, toScreen(poly[k - 1].first, poly[k - 1].second), toScreen(poly[k].first, poly[k].second)));
+    return d;
+}
+
+} // namespace
+
 SketchCanvas::SketchCanvas(QWidget* parent) : QWidget(parent)
 {
     setMouseTracking(true);
@@ -85,6 +137,7 @@ void SketchCanvas::begin(const Sketch& sketch)
     m_tool = sketch.isEmpty() ? Tool::Line : Tool::Select;
     cancelOperation();
     m_selected = {};
+    m_multi.clear();
     m_lastSolve = m_geo.solve();
     fit();
     QTimer::singleShot(0, this, [this] { fit(); }); // nach dem Layout nochmals einpassen
@@ -97,6 +150,9 @@ void SketchCanvas::setTool(Tool t)
     cancelOperation();
     m_tool = t;
     m_selected = {};
+    if (t != Tool::Select && !isCopyTool()) m_multi.clear();
+    m_copyStep2 = isCopyTool() && !m_multi.empty();
+    if (m_copyStep2 && t == Tool::RectPattern) QTimer::singleShot(0, this, [this] { if (m_copyStep2 && m_tool == Tool::RectPattern) { copyStep({}); update(); } });
     m_dyn.clear();
     updateDynFields();
     updateStatus();
@@ -111,6 +167,9 @@ void SketchCanvas::cancelOperation()
     m_picked.clear();
     m_dragPoint = -1;
     m_dragLabel = -1;
+    m_offsetEntity = -1;
+    m_banding = false;
+    m_copyStep2 = false;
     m_dyn.clear();
     updateDynFields();
 }
@@ -198,6 +257,8 @@ SketchCanvas::Hit SketchCanvas::hitTest(const QPointF& screen, bool pointsFirst)
         double d = 1e9;
         if (e.type == SkType::Line) {
             d = distToSegment(screen, toScreen(P[e.p0].x, P[e.p0].y), toScreen(P[e.p1].x, P[e.p1].y));
+        } else if (e.type == SkType::Ellipse || e.type == SkType::Spline) {
+            d = distToPolyline(screen, entityPolyline(m_geo, static_cast<int>(i), 96), [this](double x, double y) { return toScreen(x, y); });
         } else {
             const QPointF c = toScreen(P[e.p0].x, P[e.p0].y);
             const double r = m_geo.radius(static_cast<int>(i)) * m_scale;
@@ -228,7 +289,7 @@ int SketchCanvas::pickOrCreatePoint(const QPointF& screen)
     const int p = m_geo.addPoint(s.x(), s.y());
     // Auf vorhandener Geometrie abgesetzt -> "Punkt auf Objekt"
     const Hit h = hitTest(screen, false);
-    if (h.kind == Hit::Entity) {
+    if (h.kind == Hit::Entity && isConstrainable(m_geo.entities[static_cast<size_t>(h.index)])) {
         SkConstraint c{ConType::PointOnEntity, p, h.index};
         if (m_geo.canAdd(c)) m_geo.addConstraint(c);
     }
@@ -324,6 +385,10 @@ void SketchCanvas::resolve()
 void SketchCanvas::handleConstraintTool(const Hit& h)
 {
     if (h.kind == Hit::None || h.kind == Hit::Constraint) return;
+    if (h.kind == Hit::Entity && !isConstrainable(m_geo.entities[static_cast<size_t>(h.index)])) {
+        m_message = QString::fromUtf8("Ellipsen und Splines bekommen Abhängigkeiten nur über ihre Punkte.");
+        return;
+    }
     auto isLine = [this](const Hit& x) { return x.kind == Hit::Entity && m_geo.entities[static_cast<size_t>(x.index)].type == SkType::Line; };
     auto isRound = [this](const Hit& x) { return x.kind == Hit::Entity && isRoundEntity(m_geo.entities[static_cast<size_t>(x.index)]); };
 
@@ -427,6 +492,10 @@ bool SketchCanvas::dimensionPreview(const QPointF& sp, SkConstraint& c) const
 void SketchCanvas::handleDimensionTool(const Hit& h, const QPointF& screen)
 {
     const QPointF sp = toSketch(screen);
+    if (h.kind == Hit::Entity && !isConstrainable(m_geo.entities[static_cast<size_t>(h.index)])) {
+        m_message = QString::fromUtf8("Ellipsen und Splines: bitte ihre Punkte bemaßen.");
+        return;
+    }
     if (m_picked.empty()) {
         if (h.kind == Hit::Entity || h.kind == Hit::Point) {
             m_picked.push_back(h);
@@ -629,12 +698,17 @@ void SketchCanvas::paintEvent(QPaintEvent*)
         QColor col = e.construction ? kConstructionColor : (full ? kFullColor : kUnderColor);
         double width = e.construction ? 1.2 : 2.0;
         const bool sel = (m_selected.kind == Hit::Entity && m_selected.index == static_cast<int>(i))
+            || m_multi.count(static_cast<int>(i)) || m_offsetEntity == static_cast<int>(i)
             || std::any_of(m_picked.begin(), m_picked.end(), [i](const Hit& h) { return h.kind == Hit::Entity && h.index == static_cast<int>(i); });
         if (sel) col = kSelectColor;
         else if (m_hover.kind == Hit::Entity && m_hover.index == static_cast<int>(i)) { col = kHoverColor; width += 1; }
         p.setPen(QPen(col, width, e.construction ? Qt::DashLine : Qt::SolidLine));
         p.setBrush(Qt::NoBrush);
-        if (e.type == SkType::Line) {
+        if (e.type == SkType::Ellipse || e.type == SkType::Spline) {
+            QPolygonF poly;
+            for (const auto& [x, y] : entityPolyline(m_geo, static_cast<int>(i), 96)) poly << toScreen(x, y);
+            p.drawPolyline(poly);
+        } else if (e.type == SkType::Line) {
             p.drawLine(toScreen(P[e.p0].x, P[e.p0].y), toScreen(P[e.p1].x, P[e.p1].y));
         } else {
             const QPointF c = toScreen(P[e.p0].x, P[e.p0].y);
@@ -862,6 +936,49 @@ void SketchCanvas::paintEvent(QPaintEvent*)
         }
     }
 
+    // Vorschau der neuen Werkzeuge
+    p.setPen(QPen(kHoverColor, 1.5, Qt::DashLine));
+    p.setBrush(Qt::NoBrush);
+    auto drawEntities = [&](const SketchGeometry& g, const std::vector<int>& ents) {
+        for (int k : ents) {
+            QPolygonF poly;
+            for (const auto& [x, y] : entityPolyline(g, k, 96)) poly << toScreen(x, y);
+            p.drawPolyline(poly);
+        }
+    };
+    if (m_tool == Tool::Spline && !m_pending.empty()) {
+        SketchGeometry g = m_geo;
+        std::vector<int> pts = m_pending;
+        const QPointF mm = toSketch(target);
+        pts.push_back(g.addPoint(mm.x(), mm.y()));
+        if (pts.size() >= 2) drawEntities(g, {g.addSpline(pts)});
+    }
+    if (m_tool == Tool::Ellipse && !m_pending.empty()) {
+        const auto& c = P[m_pending[0]];
+        if (m_pending.size() == 1) {
+            p.drawLine(toScreen(c.x, c.y), target);
+        } else {
+            const auto& a = P[m_pending[1]];
+            const QPointF mm = toSketch(m_mouse);
+            const double dx = a.x - c.x, dy = a.y - c.y, l = std::hypot(dx, dy);
+            if (l > 1e-9) {
+                SketchGeometry g = m_geo;
+                const double minor = std::abs((mm.x() - c.x) * -dy / l + (mm.y() - c.y) * dx / l);
+                if (minor > 1e-6) drawEntities(g, {g.addEllipse(m_pending[0], m_pending[1], minor)});
+            }
+        }
+    }
+    if (m_tool == Tool::Offset && m_offsetEntity >= 0) {
+        SketchGeometry g = m_geo;
+        const QPointF mm = toSketch(m_mouse);
+        drawEntities(g, offsetChain(g, m_offsetEntity, mm.x(), mm.y(), -1));
+    }
+    if (m_banding) {
+        p.setPen(QPen(kHoverColor, 1, Qt::DashLine));
+        p.setBrush(QColor(60, 170, 250, 30));
+        p.drawRect(QRectF(m_bandStart, m_mouse).normalized());
+    }
+
     // Koordinatenanzeige
     const QPointF m = toSketch(m_mouse);
     p.setFont(font());
@@ -921,7 +1038,20 @@ void SketchCanvas::mousePressEvent(QMouseEvent* e)
     if (e->button() == Qt::RightButton) {
         // Laufende Eingabe (z. B. Linienzug) beendet der Rechtsklick wie "OK",
         // sonst erscheint das Markierungsmenue
-        if (!m_pending.empty() || !m_picked.empty()) {
+        if (m_tool == Tool::Spline && m_pending.size() >= 2) {
+            finishSpline(false);
+            updateStatus();
+            update();
+            return;
+        }
+        if (isCopyTool() && !m_copyStep2 && !m_multi.empty()) {
+            m_copyStep2 = true;
+            if (m_tool == Tool::RectPattern) copyStep({});
+            updateStatus();
+            update();
+            return;
+        }
+        if (!m_pending.empty() || !m_picked.empty() || m_offsetEntity >= 0) {
             cancelOperation();
             m_message.clear();
             updateStatus();
@@ -936,10 +1066,96 @@ void SketchCanvas::mousePressEvent(QMouseEvent* e)
 
     const Hit h = hitTest(pos);
     switch (m_tool) {
-    case Tool::Select:
+    case Tool::Select: {
+        const bool ctrl = e->modifiers() & (Qt::ControlModifier | Qt::ShiftModifier);
+        if (h.kind == Hit::Entity) {
+            if (ctrl && m_multi.count(h.index)) m_multi.erase(h.index);
+            else if (ctrl) m_multi.insert(h.index);
+            else m_multi = {h.index};
+        } else if (!ctrl) {
+            m_multi.clear();
+        }
+        if (h.kind == Hit::None) { m_banding = true; m_bandStart = pos; }
         m_selected = h;
         if (h.kind == Hit::Point && h.index > 0) m_dragPoint = h.index;
         if (h.kind == Hit::Constraint) m_dragLabel = h.index;
+        break;
+    }
+    case Tool::Spline: {
+        const int pa = pointAt(pos);
+        if (m_pending.size() >= 3 && pa == m_pending.front()) { finishSpline(true); break; }
+        const int pnew = pickOrCreatePoint(pos);
+        if (m_pending.empty() || pnew != m_pending.back()) m_pending.push_back(pnew);
+        break;
+    }
+    case Tool::Ellipse: {
+        if (m_pending.size() < 2) {
+            const int pnew = pickOrCreatePoint(pos);
+            if (m_pending.empty() || pnew != m_pending[0]) m_pending.push_back(pnew);
+            break;
+        }
+        const auto c = m_geo.points[static_cast<size_t>(m_pending[0])], a = m_geo.points[static_cast<size_t>(m_pending[1])];
+        const QPointF mm = toSketch(pos);
+        const double dx = a.x - c.x, dy = a.y - c.y, l = std::hypot(dx, dy);
+        const double minor = l > 1e-9 ? std::abs((mm.x() - c.x) * -dy / l + (mm.y() - c.y) * dx / l) : 0.0;
+        if (minor > 1e-6) m_geo.addEllipse(m_pending[0], m_pending[1], minor);
+        m_pending.clear();
+        resolve();
+        break;
+    }
+    case Tool::Trim:
+    case Tool::Extend: {
+        if (h.kind != Hit::Entity) {
+            m_message = m_tool == Tool::Trim ? QString::fromUtf8("Stück einer Linie, eines Kreises oder Bogens anklicken.")
+                                             : QString::fromUtf8("Linie oder Bogen nahe dem Ende anklicken, das verlängert werden soll.");
+            break;
+        }
+        std::string err;
+        const QPointF sp = toSketch(pos);
+        const bool ok = m_tool == Tool::Trim ? trimEntity(m_geo, h.index, sp.x(), sp.y(), &err)
+                                             : extendEntity(m_geo, h.index, sp.x(), sp.y(), &err);
+        if (!ok) m_message = QString::fromStdString(err);
+        m_hover = {};
+        m_selected = {};
+        m_multi.clear();
+        resolve();
+        break;
+    }
+    case Tool::Offset: {
+        if (m_offsetEntity < 0) {
+            if (h.kind == Hit::Entity) m_offsetEntity = h.index;
+            else m_message = QString::fromUtf8("Linie, Bogen oder Kreis anklicken – die ganze verbundene Kontur wird versetzt.");
+            break;
+        }
+        SketchGeometry probe = m_geo;
+        double used = 0;
+        std::string err;
+        const QPointF sp = toSketch(pos);
+        if (offsetChain(probe, m_offsetEntity, sp.x(), sp.y(), -1, &used, &err).empty()) {
+            m_message = QString::fromStdString(err);
+            m_offsetEntity = -1;
+            break;
+        }
+        double v = 0;
+        std::string expr;
+        const int ent = m_offsetEntity;
+        m_offsetEntity = -1;
+        if (askValue(QString::fromUtf8("Versatz"), "Abstand", fmt(used), v, expr, &pos) && v > 0)
+            if (offsetChain(m_geo, ent, sp.x(), sp.y(), v, nullptr, &err).empty()) m_message = QString::fromStdString(err);
+        resolve();
+        break;
+    }
+    case Tool::Mirror:
+    case Tool::RectPattern:
+    case Tool::CircPattern:
+        if (!m_copyStep2) {
+            if (h.kind == Hit::Entity) {
+                if (m_multi.count(h.index)) m_multi.erase(h.index);
+                else m_multi.insert(h.index);
+            }
+            break;
+        }
+        copyStep(h);
         break;
     case Tool::Line: {
         if (!m_dyn.empty() && std::any_of(m_dyn.begin(), m_dyn.end(), [](const DynField& f) { return !f.text.isEmpty(); })) {
@@ -1651,7 +1867,7 @@ void SketchCanvas::mouseMoveEvent(QMouseEvent* e)
         const QPointF s = toSketch(pos);
         c.labelX = s.x() - a.x();
         c.labelY = s.y() - a.y();
-    } else {
+    } else if (!m_banding) {
         m_hover = hitTest(pos);
     }
     m_mouse = pos;
@@ -1663,6 +1879,19 @@ void SketchCanvas::mouseReleaseEvent(QMouseEvent* e)
 {
     if (e->button() == Qt::MiddleButton) m_panning = false;
     if (e->button() == Qt::LeftButton) {
+        if (m_banding) {
+            m_banding = false;
+            const QRectF band = QRectF(m_bandStart, e->position()).normalized();
+            if (band.width() > 4 || band.height() > 4) {
+                for (size_t i = 0; i < m_geo.entities.size(); ++i) {
+                    const auto poly = entityPolyline(m_geo, static_cast<int>(i), 32);
+                    const bool inside = !poly.empty() && std::all_of(poly.begin(), poly.end(), [&](const std::pair<double, double>& q) {
+                        return band.contains(toScreen(q.first, q.second)); });
+                    if (inside) m_multi.insert(static_cast<int>(i));
+                }
+            }
+            update();
+        }
         if (m_dragPoint > 0) resolve();
         m_dragPoint = -1;
         m_dragLabel = -1;
@@ -1671,6 +1900,12 @@ void SketchCanvas::mouseReleaseEvent(QMouseEvent* e)
 
 void SketchCanvas::mouseDoubleClickEvent(QMouseEvent* e)
 {
+    if (m_tool == Tool::Spline && m_pending.size() >= 2) {
+        finishSpline(false);
+        updateStatus();
+        update();
+        return;
+    }
     const Hit h = hitTest(e->position());
     if (h.kind == Hit::Constraint) editDimension(h.index);
 }
@@ -1732,8 +1967,20 @@ void SketchCanvas::keyPressEvent(QKeyEvent* e)
 {
     if (dynKey(e)) return;
     switch (e->key()) {
+    case Qt::Key_Return:
+    case Qt::Key_Enter:
+        if (m_tool == Tool::Spline && m_pending.size() >= 2) { finishSpline(false); updateStatus(); update(); return; }
+        if (isCopyTool() && !m_copyStep2 && !m_multi.empty()) {
+            m_copyStep2 = true;
+            if (m_tool == Tool::RectPattern) copyStep({});
+            updateStatus();
+            update();
+            return;
+        }
+        QWidget::keyPressEvent(e);
+        return;
     case Qt::Key_Escape:
-        if (!m_pending.empty() || !m_picked.empty()) cancelOperation();
+        if (!m_pending.empty() || !m_picked.empty() || m_offsetEntity >= 0 || m_copyStep2) cancelOperation();
         else setTool(Tool::Select);
         update();
         return;
@@ -1746,12 +1993,22 @@ void SketchCanvas::keyPressEvent(QKeyEvent* e)
     case Qt::Key_A: setTool(Tool::Arc); return;
     case Qt::Key_R: setTool(Tool::Rectangle); return;
     case Qt::Key_D: setTool(Tool::Dimension); return;
+    case Qt::Key_X: setTool(Tool::Trim); return;
+    case Qt::Key_O: setTool(Tool::Offset); return;
     default: QWidget::keyPressEvent(e);
     }
 }
 
 void SketchCanvas::deleteSelection()
 {
+    if (m_multi.size() > 1 || (m_multi.size() == 1 && m_selected.kind != Hit::Point && m_selected.kind != Hit::Constraint)) {
+        for (auto it = m_multi.rbegin(); it != m_multi.rend(); ++it) m_geo.removeEntity(*it);
+        m_multi.clear();
+        m_selected = {};
+        m_hover = {};
+        resolve();
+        return;
+    }
     switch (m_selected.kind) {
     case Hit::Entity:
         m_geo.removeEntity(m_selected.index);
@@ -1764,7 +2021,8 @@ void SketchCanvas::deleteSelection()
         m_geo.points[static_cast<size_t>(m_selected.index)].center = false;
         for (int i = static_cast<int>(m_geo.entities.size()) - 1; i >= 0; --i) {
             const auto& en = m_geo.entities[static_cast<size_t>(i)];
-            if (en.p0 == m_selected.index || en.p1 == m_selected.index || en.p2 == m_selected.index) m_geo.removeEntity(i);
+            if (en.p0 == m_selected.index || en.p1 == m_selected.index || en.p2 == m_selected.index
+                || std::find(en.pts.begin(), en.pts.end(), m_selected.index) != en.pts.end()) m_geo.removeEntity(i);
         }
         m_geo.purgeUnusedPoints();
         break;
@@ -1779,6 +2037,11 @@ void SketchCanvas::deleteSelection()
 
 void SketchCanvas::toggleConstruction()
 {
+    if (!m_multi.empty()) {
+        for (int i : m_multi) m_geo.entities[static_cast<size_t>(i)].construction = !m_geo.entities[static_cast<size_t>(i)].construction;
+        update();
+        return;
+    }
     if (m_selected.kind != Hit::Entity) {
         m_message = QString::fromUtf8("Zuerst mit „Auswählen“ eine Linie, einen Kreis oder Bogen anklicken.");
         updateStatus();
@@ -1817,6 +2080,24 @@ void SketchCanvas::updateStatus()
                                                   : QString::fromUtf8("Langloch: Breite festlegen"); break;
     case Tool::SketchFillet: hint = QString::fromUtf8("Rundung: Ecke zwischen zwei Linien anklicken"); break;
     case Tool::Point: hint = QString::fromUtf8("Punkt: Bohrungsmitte klicken (Esc beendet)"); break;
+    case Tool::Spline: hint = m_pending.empty() ? QString::fromUtf8("Spline: ersten Punkt klicken")
+                           : QString::fromUtf8("Spline: weitere Punkte klicken · Doppelklick, Enter oder Rechtsklick beendet · Klick auf den ersten Punkt schließt"); break;
+    case Tool::Ellipse: hint = m_pending.empty() ? QString::fromUtf8("Ellipse: Mittelpunkt klicken")
+                            : m_pending.size() == 1 ? QString::fromUtf8("Ellipse: Ende der ersten Achse klicken")
+                                                    : QString::fromUtf8("Ellipse: Breite festlegen"); break;
+    case Tool::Trim: hint = QString::fromUtf8("Stutzen: Stück anklicken, das bis zu den nächsten Schnittpunkten entfernt wird"); break;
+    case Tool::Extend: hint = QString::fromUtf8("Dehnen: Linie oder Bogen nahe dem freien Ende anklicken"); break;
+    case Tool::Offset: hint = m_offsetEntity < 0 ? QString::fromUtf8("Versatz: Linie, Bogen oder Kreis anklicken")
+                                                 : QString::fromUtf8("Versatz: Seite und Abstand mit der Maus wählen, klicken"); break;
+    case Tool::Mirror:
+    case Tool::RectPattern:
+    case Tool::CircPattern:
+        if (!m_copyStep2) hint = QString::fromUtf8("%1: Geometrie anklicken (%2 gewählt) · Enter oder Rechtsklick: weiter")
+                                     .arg(m_tool == Tool::Mirror ? "Spiegeln" : "Muster").arg(m_multi.size());
+        else if (m_tool == Tool::Mirror) hint = QString::fromUtf8("Spiegeln: Spiegellinie anklicken");
+        else if (m_tool == Tool::CircPattern) hint = QString::fromUtf8("Rundes Muster: Mittelpunkt anklicken (Punkt, Kreis oder Bogen)");
+        else hint = QString::fromUtf8("Rechteckiges Muster");
+        break;
     case Tool::Dimension: hint = m_picked.empty() ? "Bemaßung: Linie, Kreis/Bogen oder Punkt wählen" : "Bemaßung: zweites Objekt wählen oder Maß platzieren"; break;
     default:
         hint = QString::fromUtf8("%1: Objekte nacheinander wählen").arg(QString::fromUtf8(constraintName(
@@ -1833,4 +2114,53 @@ void SketchCanvas::updateStatus()
     QString text = state + "   ·   " + QString::fromUtf8(hint.toUtf8());
     if (!m_message.isEmpty()) text += "   ·   " + m_message;
     emit statusChanged(text);
+}
+
+void SketchCanvas::finishSpline(bool closed)
+{
+    std::vector<int> pts = m_pending;
+    if (closed) pts.push_back(pts.front());
+    if (pts.size() >= (closed ? 4u : 2u)) m_geo.addSpline(pts);
+    m_pending.clear();
+    resolve();
+}
+
+void SketchCanvas::copyStep(const Hit& h)
+{
+    std::vector<int> ents(m_multi.begin(), m_multi.end());
+    std::vector<int> made;
+    if (m_tool == Tool::Mirror) {
+        if (h.kind != Hit::Entity || m_geo.entities[static_cast<size_t>(h.index)].type != SkType::Line) {
+            m_message = QString::fromUtf8("Bitte eine Linie als Spiegellinie anklicken.");
+            return;
+        }
+        made = mirrorEntities(m_geo, ents, h.index);
+    } else if (m_tool == Tool::RectPattern) {
+        static int n1 = 3, n2 = 1;
+        static double s1 = 10, s2 = 10, ang = 360;
+        if (!patternDialog(this, false, n1, s1, n2, s2, ang)) { m_copyStep2 = false; return; }
+        made = rectPatternEntities(m_geo, ents, n1, s1, 0, n2, 0, s2);
+    } else {
+        double cx = 0, cy = 0;
+        if (h.kind == Hit::Point) {
+            cx = m_geo.points[static_cast<size_t>(h.index)].x;
+            cy = m_geo.points[static_cast<size_t>(h.index)].y;
+        } else if (h.kind == Hit::Entity && isRoundEntity(m_geo.entities[static_cast<size_t>(h.index)])) {
+            const int c = m_geo.entities[static_cast<size_t>(h.index)].p0;
+            cx = m_geo.points[static_cast<size_t>(c)].x;
+            cy = m_geo.points[static_cast<size_t>(c)].y;
+        } else {
+            m_message = QString::fromUtf8("Mittelpunkt anklicken: einen Punkt, Kreis oder Bogen (der Ursprung ist auch ein Punkt).");
+            return;
+        }
+        static int n = 6, dummyN = 1;
+        static double ang = 360, d1 = 0, d2 = 0;
+        if (!patternDialog(this, true, n, d1, dummyN, d2, ang)) { m_copyStep2 = false; return; }
+        made = circPatternEntities(m_geo, ents, cx, cy, n, ang);
+    }
+    m_message = QString::fromUtf8("%1 Objekt(e) erstellt").arg(made.size());
+    m_multi.clear();
+    m_copyStep2 = false;
+    resolve();
+    updateStatus();
 }
