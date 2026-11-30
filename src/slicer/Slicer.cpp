@@ -153,6 +153,37 @@ void regionBounds(const Paths& region, double& x0, double& y0, double& x1, doubl
 
 // Gyroid: sin(X)cos(Y) + sin(Y)cos(Z) + sin(Z)cos(X) = 0 mit Zellgroesse 'cell' (mm).
 // Fuer jede Hoehe ist das eine Schar geschwungener Kurven; je Kurve wird y(x) geschlossen geloest.
+// Offene Linie vereinfachen (Douglas-Peucker): Punkte weglassen, die weniger als tol von der Sehne abweichen
+void simplifyOpenRec(const Polygon2& in, size_t a, size_t b, double tol, std::vector<bool>& keep)
+{
+    if (b <= a + 1) return;
+    const Vec2 A = in[a], B = in[b];
+    const double dx = B.x - A.x, dy = B.y - A.y, len = std::hypot(dx, dy);
+    double best = -1;
+    size_t idx = a;
+    for (size_t i = a + 1; i < b; ++i) {
+        const double d = len > 1e-12 ? std::abs((in[i].x - A.x) * dy - (in[i].y - A.y) * dx) / len
+                                     : std::hypot(in[i].x - A.x, in[i].y - A.y);
+        if (d > best) { best = d; idx = i; }
+    }
+    if (best <= tol) return;
+    keep[idx] = true;
+    simplifyOpenRec(in, a, idx, tol, keep);
+    simplifyOpenRec(in, idx, b, tol, keep);
+}
+
+Polygon2 simplifyOpen(const Polygon2& in, double tol)
+{
+    if (in.size() < 3) return in;
+    std::vector<bool> keep(in.size(), false);
+    keep.front() = keep.back() = true;
+    simplifyOpenRec(in, 0, in.size() - 1, tol, keep);
+    Polygon2 out;
+    for (size_t i = 0; i < in.size(); ++i)
+        if (keep[i]) out.push_back(in[i]);
+    return out;
+}
+
 std::vector<Polygon2> gyroidFill(const Paths& region, double cell, double z)
 {
     std::vector<Polygon2> lines;
@@ -200,6 +231,8 @@ std::vector<Polygon2> gyroidFill(const Paths& region, double cell, double z)
             if (cur.size() >= 2) lines.push_back(std::move(cur));
         }
     }
+    // Fein abgetastet, aber fuer den G-Code genuegen wenige Punkte (sonst viele MB und ruckelnde Fahrt)
+    for (auto& l : lines) l = simplifyOpen(l, 0.025);
     return clipOpen(lines, region);
 }
 
