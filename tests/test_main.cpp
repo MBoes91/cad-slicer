@@ -1571,6 +1571,39 @@ static void testScaleCalibration()
     CHECK(std::abs(d - a - 80) < 1e-6 && std::abs(e - b - 80) < 1e-6 && std::abs(f - c - 20) < 1e-6);
 }
 
+static void testFuzzySkin()
+{
+    // Zylinder r = 10 mit 4-mm-Loch in der Mitte
+    const TopoDS_Shape body = BRepAlgoAPI_Cut(BRepPrimAPI_MakeCylinder(10, 5).Shape(),
+                                              BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(0, 0, -1), gp_Dir(0, 0, 1)), 2, 7).Shape()).Shape();
+    fw::PrinterProfile pp;
+    pp.skirtLoops = 0;
+    pp.fuzzySkin = true;
+    const auto r = fw::slice(body, pp);
+    CHECK(r.ok);
+    const double cx = pp.bedX / 2, cy = pp.bedY / 2;
+    double minR = 1e9, maxR = 0, holeMin = 1e9, holeMax = 0;
+    size_t pts = 0;
+    for (const auto& tp : r.layers[10].paths) {
+        if (tp.type != fw::PathType::OuterWall) continue;
+        for (const auto& p : tp.points) {
+            const double d = std::hypot(p.x - cx, p.y - cy);
+            if (d > 5) { minR = std::min(minR, d); maxR = std::max(maxR, d); ++pts; }
+            else { holeMin = std::min(holeMin, d); holeMax = std::max(holeMax, d); }
+        }
+    }
+    std::printf("Fuzzy Skin: aussen %zu Punkte, Radius %.3f..%.3f; Loch %.3f..%.3f\n", pts, minR, maxR, holeMin, holeMax);
+    CHECK(pts > 2 * M_PI * 9.8 / 0.8 * 0.8);
+    CHECK(minR > 9.8 - 0.16 && maxR < 9.8 + 0.16 && maxR - minR > 0.2);
+    CHECK(holeMax - holeMin < 0.02); // Loch bleibt glatt
+    // Erste Schicht bleibt glatt
+    double r0min = 1e9, r0max = 0;
+    for (const auto& tp : r.layers[0].paths)
+        if (tp.type == fw::PathType::OuterWall)
+            for (const auto& p : tp.points) { const double d = std::hypot(p.x - cx, p.y - cy); if (d > 5) { r0min = std::min(r0min, d); r0max = std::max(r0max, d); } }
+    CHECK(r0max - r0min < 0.02);
+}
+
 static void testColorChange()
 {
     fw::PrinterProfile pp;
@@ -1941,6 +1974,7 @@ int main()
     testInfillPatterns();
     testSeamModes();
     testScaleCalibration();
+    testFuzzySkin();
     testWorkFeatures();
     testThread();
     testPlacement();

@@ -104,6 +104,11 @@ struct PrinterProfile {
     // Waende
     int perimeters = 2;
     bool outerWallFirst = false;
+    // Fuzzy Skin: Aussenwand mit zufaelligem Zittern fuer eine raue, griffige Oberflaeche
+    bool fuzzySkin = false;
+    double fuzzyThickness = 0.3;       // mm, Ausschlag (gesamt)
+    double fuzzyPointDist = 0.8;       // mm, mittlerer Abstand der Zitterpunkte
+    bool fuzzyHoles = false;           // auch Loecher rau machen
     int seamPosition = static_cast<int>(SeamPosition::Nearest);
     double seamX = 110.0, seamY = 220.0; // Zielpunkt auf dem Bett fuer SeamPosition::Point
 

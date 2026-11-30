@@ -129,6 +129,14 @@ const std::vector<SettingDef>& settingDefs()
           "Wo jede Wandlinie beginnt und endet; dort bleibt eine kleine Naht sichtbar. Kürzester Weg: am schnellsten. "
           "Hinten: auf der Rückseite gesammelt. In Ecken: versteckt in Innenecken bzw. scharfen Kanten, Schicht für Schicht übereinander. "
           "Zufällig: über den Umfang verteilt, keine sichtbare Linie (gut für runde Teile). Zum Punkt: möglichst nahe an X/Y unten."),
+        B("fuzzy_skin", "Wände", "Fuzzy Skin (raue Oberfläche)", &P::fuzzySkin, false,
+          "Die Außenwand zittert zufällig ein paar Zehntel hin und her: raue, griffige Oberfläche, die Schichtlinien und "
+          "kleine Fehler versteckt. Gut für Griffe und Gehäuse. Die erste Schicht bleibt glatt."),
+        D("fuzzy_thickness", "Wände", "Fuzzy-Ausschlag", &P::fuzzyThickness, 0.05, 1.5, "mm", false),
+        D("fuzzy_point_dist", "Wände", "Fuzzy-Punktabstand", &P::fuzzyPointDist, 0.2, 5, "mm", true,
+          "Kleiner = feiner und rauer, aber mehr G-Code."),
+        B("fuzzy_holes", "Wände", "Fuzzy auch in Löchern", &P::fuzzyHoles, true,
+          "Normalerweise bleiben Löcher glatt, damit Schrauben und Stifte passen."),
         D("seam_x", "Wände", "Naht-Punkt X", &P::seamX, -500, 1000, "mm", true, "Bettkoordinate für \"Zum Punkt\" (0 = links)."),
         D("seam_y", "Wände", "Naht-Punkt Y", &P::seamY, -500, 1000, "mm", true, "Bettkoordinate für \"Zum Punkt\" (220 = hinten)."),
 

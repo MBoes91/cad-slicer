@@ -77,6 +77,7 @@ Technik: C++17, Qt 6 (Oberfläche), OpenCascade (CAD-Kernel), Clipper (2D-Polygo
 - Maßstab je Achse (Prüfen › Kalibrieren › Maßstab): gedrucktes Teil nachmessen (oder das Maßstab-Kreuz 80 × 80 × 20 mm drucken), Soll-Maße vom Bauteil übernehmen, echte Maße eintragen – FormWerk rechnet den Faktor für X, Y und Z aus und wendet ihn beim Slicen auf alle Teile an
 - Skizze: Erstellungsarten wie in Inventor (Rechteck zwei/drei Punkte und vom Mittelpunkt, Kreis tangential, Bogen drei Punkte/tangential, Polygon ein-/umschrieben), Bemaßung hängt an der Maus, Profilbereiche bei verzweigten Skizzen anklickbar
 - Brim, Füllmuster Linien, Gitter, Gyroid, Wabe und Kubisch (auch in Infill-Zonen), Z-Naht: kürzester Weg, hinten, in Ecken, zufällig oder zum Punkt, eigene Temperaturen für die erste Schicht
+- Fuzzy Skin (Druckeinstellungen › Wände): die Außenwand zittert zufällig um ±0,15 mm für eine raue, griffige Oberfläche; Löcher und erste Schicht bleiben glatt
 - Schätzung von Druckzeit, Filamentlänge, Gewicht und Kosten
 - Farbige Schichtvorschau auf dem Druckbett, Druckzeit- und Filamentschätzung
 - G-Code mit `;LAYER:` / `;TYPE:`-Kommentaren (kompatibel mit gängigen G-Code-Viewern)

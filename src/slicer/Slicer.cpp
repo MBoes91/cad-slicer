@@ -355,6 +355,37 @@ void rotateLoopRandom(Polygon2& loop, unsigned seed)
     }
 }
 
+// Fuzzy Skin: Punkte im Abstand ~pointDist einfuegen und zufaellig entlang der Normalen verschieben
+Polygon2 fuzzLoop(const Polygon2& loop, double thickness, double pointDist, unsigned& seed)
+{
+    const size_t n = loop.size();
+    if (n < 3) return loop;
+    double area = 0;
+    for (size_t i = 0; i < n; ++i) area += loop[i].x * loop[(i + 1) % n].y - loop[(i + 1) % n].x * loop[i].y;
+    const double side = area > 0 ? 1.0 : -1.0; // Aussennormale links/rechts je nach Umlaufsinn
+    auto rnd = [&seed] {
+        seed = seed * 1664525u + 1013904223u;
+        return (seed >> 8) / 16777216.0;
+    };
+    Polygon2 out;
+    double carry = rnd() * pointDist;
+    for (size_t i = 0; i < n; ++i) {
+        const Vec2& a = loop[i];
+        const Vec2& b = loop[(i + 1) % n];
+        const double dx = b.x - a.x, dy = b.y - a.y, len = std::hypot(dx, dy);
+        if (len < 1e-9) continue;
+        const double nx = side * dy / len, ny = -side * dx / len;
+        double t = carry;
+        while (t < len) {
+            const double off = (rnd() - 0.5) * thickness;
+            out.push_back({a.x + dx * t / len + nx * off, a.y + dy * t / len + ny * off});
+            t += pointDist * (0.5 + rnd());
+        }
+        carry = t - len;
+    }
+    return out.size() >= 3 ? out : loop;
+}
+
 Paths outerOnly(const Paths& in)
 {
     Paths out;
@@ -798,6 +829,17 @@ SliceResult sliceImpl(const TopoDS_Shape& bodyIn, const PrinterProfile& pp, cons
             for (int k = pp.perimeters - 1; k >= 0; --k)
                 addLoops(L.paths, offset(region[i], -(w / 2 + k * w)),
                          k == 0 ? PathType::OuterWall : PathType::InnerWall);
+            if (pp.fuzzySkin && i > 0) {
+                unsigned seed = static_cast<unsigned>(i) * 2654435761u + 17u;
+                for (auto& tp : L.paths) {
+                    if (tp.type != PathType::OuterWall || !tp.closed) continue;
+                    double a = 0;
+                    const size_t m = tp.points.size();
+                    for (size_t k = 0; k < m; ++k) a += tp.points[k].x * tp.points[(k + 1) % m].y - tp.points[(k + 1) % m].x * tp.points[k].y;
+                    if (a < 0 && !pp.fuzzyHoles) continue; // Loch (im Uhrzeigersinn)
+                    tp.points = fuzzLoop(tp.points, pp.fuzzyThickness, std::max(0.1, pp.fuzzyPointDist), seed);
+                }
+            }
 
             // Massive Bereiche: nicht von allen Nachbarschichten ueberdeckt
             Paths covered;
