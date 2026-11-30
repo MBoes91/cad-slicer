@@ -80,7 +80,7 @@ target_link_libraries(formwerk_slicer PUBLIC formwerk_core ${CLIPPER_LIBRARY})
 
 # --- Desktop-Anwendung ---------------------------------------------------------
 if(FORMWERK_BUILD_APP)
-  find_package(Qt6 REQUIRED COMPONENTS Widgets Concurrent)
+  find_package(Qt6 REQUIRED COMPONENTS Widgets Concurrent Network)
   set(CMAKE_AUTOMOC ON)
   add_executable(formwerk WIN32
     src/app/main.cpp
@@ -90,10 +90,11 @@ if(FORMWERK_BUILD_APP)
     src/app/Dialogs.cpp
     src/app/ToolpathPreview.cpp
     src/app/CheckPreview.cpp
+    src/app/PrinterLink.cpp
     src/app/SketchCanvas.cpp
     src/app/PropertyPanel.cpp
     src/app/MarkingMenu.cpp)
-  target_link_libraries(formwerk PRIVATE formwerk_slicer Qt6::Widgets Qt6::Concurrent TKService TKV3d TKOpenGl)
+  target_link_libraries(formwerk PRIVATE formwerk_slicer Qt6::Widgets Qt6::Concurrent Qt6::Network TKService TKV3d TKOpenGl)
 endif()
 
 # --- Tests -----------------------------------------------------------------------

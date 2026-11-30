@@ -79,6 +79,7 @@ Technik: C++17, Qt 6 (Oberfläche), OpenCascade (CAD-Kernel), Clipper (2D-Polygo
 - Brim, Füllmuster Linien, Gitter, Gyroid, Wabe und Kubisch (auch in Infill-Zonen), Z-Naht: kürzester Weg, hinten, in Ecken, zufällig oder zum Punkt, eigene Temperaturen für die erste Schicht
 - Fuzzy Skin (Druckeinstellungen › Wände): die Außenwand zittert zufällig um ±0,15 mm für eine raue, griffige Oberfläche; Löcher und erste Schicht bleiben glatt
 - Dünne Wände (Druckeinstellungen › Wände): Stellen schmaler als zwei Linien – feine Rippen, kleine Schrift, spitze Keile – werden als eine Mittellinie mit genau passender Breite gedruckt statt doppelt oder gar nicht (in der Vorschau rosa)
+- Direkt drucken (Pfeil neben „G-Code speichern“): auf SD-Karte/USB-Stick schreiben (Laufwerk wird erkannt) oder per Netzwerk an OctoPrint bzw. Klipper (Moonraker) schicken und sofort drucken; der Fortschritt steht unten rechts in der Statusleiste
 - Schätzung von Druckzeit, Filamentlänge, Gewicht und Kosten
 - Farbige Schichtvorschau auf dem Druckbett, Druckzeit- und Filamentschätzung
 - G-Code mit `;LAYER:` / `;TYPE:`-Kommentaren (kompatibel mit gängigen G-Code-Viewern)

@@ -288,6 +288,14 @@ private:
     QDoubleSpinBox* m_checkHole = nullptr;
     void cmdPrintCheck();
     void cmdCalibrate();
+    QString gcodeBaseName();
+    void cmdSaveToSd();
+    bool cmdPrinterSetup();
+    void cmdSendToPrinter();
+    void pollPrinter();
+    class PrinterLink* m_printer = nullptr;
+    QTimer* m_printPoll = nullptr;
+    QLabel* m_printerStatus = nullptr;
     void runPrintCheck();
     void endPrintCheck();
     bool m_layFlatPick = false;

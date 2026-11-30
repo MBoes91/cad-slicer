@@ -1184,6 +1184,39 @@ void paint(Icon kind, QPainter& p)
         p.drawRect(QRectF(50.5, 22, 3, 26));
         break;
     }
+    case Icon::SdCard: {
+        // SD-Karte mit abgeschraegter Ecke und Kontakten
+        QPainterPath card;
+        card.moveTo(16, 8); card.lineTo(44, 8); card.lineTo(52, 16); card.lineTo(52, 56); card.lineTo(16, 56); card.closeSubpath();
+        QLinearGradient g(16, 8, 52, 56);
+        g.setColorAt(0, QColor(80, 96, 120));
+        g.setColorAt(1, QColor(40, 50, 66));
+        p.setPen(QPen(kInk, 1.4));
+        p.setBrush(g);
+        p.drawPath(card);
+        p.setPen(Qt::NoPen);
+        p.setBrush(QColor(236, 196, 90));
+        for (int i = 0; i < 5; ++i) p.drawRoundedRect(QRectF(20 + i * 6, 12, 4, 9), 1, 1);
+        p.setBrush(QColor(255, 255, 255, 220));
+        p.drawRoundedRect(QRectF(21, 32, 26, 16), 2, 2);
+        p.setPen(QPen(kSketch, 2.2, Qt::SolidLine, Qt::RoundCap));
+        p.drawLine(QPointF(25, 37), QPointF(42, 37));
+        p.drawLine(QPointF(25, 43), QPointF(36, 43));
+        break;
+    }
+    case Icon::PrintSend: {
+        // Drucker mit Funkwellen
+        const Iso s{QPointF(26, 40), 1.0};
+        bed(p, s, -4, -4, 26, 26);
+        isoBox(p, s, 4, 4, 0, 14, 14, 10, kAmberTone);
+        p.setPen(QPen(kSketch, 3.0, Qt::SolidLine, Qt::RoundCap));
+        p.setBrush(Qt::NoBrush);
+        for (int i = 0; i < 3; ++i) p.drawArc(QRectF(40 - i * 6, 6 - i * 6 + 6, 12 + i * 12, 12 + i * 12), 0 * 16, 90 * 16);
+        p.setPen(Qt::NoPen);
+        p.setBrush(kSketch);
+        p.drawEllipse(QPointF(46, 18), 3, 3);
+        break;
+    }
     case Icon::ColorChange: {
         // Zweifarbiger Stapel: unten hell, oben rot, dazu ein Wechselpfeil
         const Tone red{QColor(250, 170, 160), QColor(222, 86, 72), QColor(176, 52, 42)};

@@ -8,6 +8,7 @@
 #include "app/SketchCanvas.h"
 #include "app/ToolpathPreview.h"
 #include "app/CheckPreview.h"
+#include "app/PrinterLink.h"
 #include "slicer/Calibration.h"
 #include "slicer/Settings.h"
 #include "core/PrintPlacement.h"
@@ -76,6 +77,8 @@
 #include <QActionGroup>
 #include <QStackedWidget>
 #include <QSettings>
+#include <QLineEdit>
+#include <QRegularExpression>
 #include <QCheckBox>
 #include <QColorDialog>
 #include <QDialogButtonBox>
@@ -248,6 +251,13 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent)
     connect(m_cancelButton, &QPushButton::clicked, this, [this] { m_cancelSlice = true; });
     statusBar()->addPermanentWidget(m_progressBar);
     statusBar()->addPermanentWidget(m_cancelButton);
+    m_printer = new PrinterLink(this);
+    m_printPoll = new QTimer(this);
+    connect(m_printPoll, &QTimer::timeout, this, [this] { pollPrinter(); });
+    m_printerStatus = new QLabel;
+    m_printerStatus->setStyleSheet("padding: 0 6px; color: #1f5fbf;");
+    m_printerStatus->hide();
+    statusBar()->addPermanentWidget(m_printerStatus);
     m_progressTimer = new QTimer(this);
     connect(m_progressTimer, &QTimer::timeout, this, [this] {
         m_progressBar->setValue(static_cast<int>(m_sliceProgress.load() * 100));
@@ -1380,6 +1390,16 @@ void MainWindow::buildRibbon()
     m_previewAction = act("Druck-\nvorschau", Icon::Preview, {}, [this] { setPrintPreview(!m_printPreview); });
     m_previewAction->setCheckable(true);
     auto* aSave = act("G-Code\nspeichern", Icon::Save, QKeySequence("Ctrl+G"), [this] { cmdSaveGcode(); });
+    {
+        auto* menu = new QMenu(this);
+        menu->addAction(makeIcon(Icon::Save), QString::fromUtf8("G-Code speichern …"), this, [this] { cmdSaveGcode(); });
+        menu->addAction(makeIcon(Icon::SdCard), QString::fromUtf8("Auf SD-Karte speichern"), this, [this] { cmdSaveToSd(); });
+        menu->addAction(makeIcon(Icon::PrintSend), QString::fromUtf8("An Drucker senden (OctoPrint/Klipper) …"), this, [this] { cmdSendToPrinter(); });
+        menu->addSeparator();
+        menu->addAction(QString::fromUtf8("Druckerverbindung einrichten …"), this, [this] { cmdPrinterSetup(); });
+        menu->addAction(QString::fromUtf8("Druckerstatus abfragen"), this, [this] { m_printPoll->start(5000); pollPrinter(); });
+        aSave->setMenu(menu);
+    }
     auto* aSettings = act("Druckein-\nstellungen", Icon::Settings, {}, [this] { cmdPrintSettings(); });
     auto* aCalibrate = act("Kalibrieren", Icon::Calibrate, {}, [this] { cmdCalibrate(); });
     aCalibrate->setToolTip(QString::fromUtf8("Kalibrier-Assistent: Temperaturturm, Rückzugstest, Flusstest und E-Schritte – das Ergebnis direkt ins Profil übernehmen"));
@@ -1523,7 +1543,11 @@ void MainWindow::buildRibbon()
     m_layerSlider->setMinimumWidth(150);
     m_layerSlider->setEnabled(false);
     m_layerLabel = new QLabel("Schicht: –");
-    m_layerLabel->setStyleSheet("font-size: 11px;");
+    {
+        QFont lf = m_layerLabel->font();
+        lf.setPixelSize(11);
+        m_layerLabel->setFont(lf);
+    }
     m_layerLabel->setMinimumWidth(QFontMetrics(m_layerLabel->font()).horizontalAdvance(QString::fromUtf8("888/888 · Z 888.88 · h 0.28 mm ⚑")) + 8);
     connect(m_layerSlider, &QSlider::valueChanged, this, [this] { updatePreview(); });
     auto* layerPanel = new QWidget;
@@ -1590,7 +1614,7 @@ void MainWindow::buildRibbon()
     m_docActions.push_back(aLayFlat);
     {
         m_partCombo = new QComboBox;
-        m_partCombo->setMinimumWidth(190);
+        m_partCombo->setMinimumWidth(160);
         m_partCombo->setToolTip(QString::fromUtf8("Teil, das geslict und gespeichert wird"));
         connect(m_partCombo, &QComboBox::activated, this, [this](int i) {
             if (i == m_activePart) return;
@@ -3840,18 +3864,174 @@ void MainWindow::sliceFinished()
     if (then) then();
 }
 
+QString MainWindow::gcodeBaseName()
+{
+    QString base = m_filePath.isEmpty() ? QString::fromStdString(m_doc.name()) : QFileInfo(m_filePath).completeBaseName();
+    if (m_split.ok && m_activePart >= 0 && m_activePart < static_cast<int>(m_split.parts.size()) && !m_doc.splitPlan().empty())
+        base += "_" + QString::fromStdString(m_split.parts[static_cast<size_t>(m_activePart)].name).section(' ', 0, 1).replace(' ', '-').toLower();
+    else if (plateIndex() >= 0)
+        base += ensurePlates().plates.size() > 1 ? QString("_bett%1").arg(plateIndex() + 1) : QString("_alle-teile");
+    return base;
+}
+
+// --- Direkt drucken: SD-Karte und Drucker im Netzwerk ------------------------------
+
+void MainWindow::cmdSaveToSd()
+{
+    if (!m_slice.ok) {
+        startSlice([this] { if (m_slice.ok) cmdSaveToSd(); });
+        return;
+    }
+    const auto drives = removableDrives();
+    QString dir;
+    if (drives.isEmpty()) {
+        QMessageBox::information(this, "Auf SD-Karte speichern",
+            QString::fromUtf8("Keine SD-Karte oder kein USB-Stick gefunden. Karte einstecken und erneut versuchen – oder einen Ordner wählen."));
+        dir = QFileDialog::getExistingDirectory(this, QString::fromUtf8("Ordner für den G-Code"));
+        if (dir.isEmpty()) return;
+    } else if (drives.size() == 1) {
+        dir = drives.front().path;
+    } else {
+        QStringList names;
+        for (const auto& d : drives) names << d.name;
+        bool ok = false;
+        const QString pick = QInputDialog::getItem(this, "Auf SD-Karte speichern", QString::fromUtf8("Laufwerk:"), names, 0, false, &ok);
+        if (!ok) return;
+        dir = drives[static_cast<int>(names.indexOf(pick))].path;
+    }
+    // Der Ender 3 V2 zeigt lange Namen schlecht an: kurz und ohne Sonderzeichen
+    QString name = gcodeBaseName();
+    name.replace(QRegularExpression("[^A-Za-z0-9_-]"), "_");
+    name = name.left(24) + ".gcode";
+    const QString path = QDir(dir).filePath(name);
+    QFile f(path);
+    if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+        QMessageBox::warning(this, "Auf SD-Karte speichern", QString::fromUtf8("%1 konnte nicht geschrieben werden.").arg(path));
+        return;
+    }
+    f.write(QByteArray::fromStdString(m_slice.gcode));
+    f.close();
+    statusBar()->showMessage(QString::fromUtf8("Auf SD-Karte gespeichert: %1 – Karte sicher auswerfen und in den Drucker stecken").arg(path), 10000);
+}
+
+bool MainWindow::cmdPrinterSetup()
+{
+    QDialog dlg(this);
+    dlg.setWindowTitle(QString::fromUtf8("Druckerverbindung"));
+    auto* form = new QFormLayout(&dlg);
+    const PrinterLink::Config cfg = PrinterLink::load();
+    auto* kind = new QComboBox;
+    for (auto k : {PrinterLink::Kind::None, PrinterLink::Kind::OctoPrint, PrinterLink::Kind::Moonraker})
+        kind->addItem(PrinterLink::kindName(k), static_cast<int>(k));
+    kind->setCurrentIndex(std::max(0, kind->findData(static_cast<int>(cfg.kind))));
+    auto* url = new QLineEdit(cfg.url);
+    url->setPlaceholderText("http://octopi.local");
+    auto* key = new QLineEdit(cfg.apiKey);
+    key->setEchoMode(QLineEdit::Password);
+    key->setPlaceholderText(QString::fromUtf8("OctoPrint: Einstellungen › API"));
+    form->addRow("Art", kind);
+    form->addRow("Adresse", url);
+    form->addRow(QString::fromUtf8("API-Schlüssel"), key);
+    auto* hint = new QLabel(QString::fromUtf8(
+        "Der Ender 3 V2 hat kein WLAN. Mit einem Raspberry Pi und OctoPrint (oder Klipper mit Moonraker) am USB-Anschluss "
+        "kann FormWerk den G-Code direkt schicken und den Fortschritt anzeigen. Der Schlüssel bleibt nur auf diesem Rechner."));
+    hint->setWordWrap(true);
+    hint->setStyleSheet("color: #5a6270");
+    form->addRow(hint);
+    auto* result = new QLabel;
+    result->setWordWrap(true);
+    auto* testBtn = new QPushButton("Verbindung testen");
+    form->addRow(testBtn, result);
+    auto* bb = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+    form->addRow(bb);
+    connect(bb, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
+    connect(bb, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+    auto current = [=] {
+        PrinterLink::Config c;
+        c.kind = static_cast<PrinterLink::Kind>(kind->currentData().toInt());
+        c.url = url->text();
+        c.apiKey = key->text();
+        return c;
+    };
+    auto* probe = new PrinterLink(&dlg);
+    connect(testBtn, &QPushButton::clicked, &dlg, [=] {
+        probe->setConfig(current());
+        result->setStyleSheet("color: #5a6270");
+        result->setText(QString::fromUtf8("Verbinde …"));
+        probe->test([result](bool ok, QString info) {
+            result->setStyleSheet(ok ? "color: #2e7d32" : "color: #c0392b");
+            result->setText(ok ? QString::fromUtf8("Verbunden: %1").arg(info) : info);
+        });
+    });
+    if (dlg.exec() != QDialog::Accepted) return false;
+    PrinterLink::save(current());
+    m_printer->setConfig(current());
+    return true;
+}
+
+void MainWindow::cmdSendToPrinter()
+{
+    if (!m_printer->configured() && !cmdPrinterSetup()) return;
+    if (!m_printer->configured()) return;
+    if (!m_slice.ok) {
+        startSlice([this] { if (m_slice.ok) cmdSendToPrinter(); });
+        return;
+    }
+    const int min = static_cast<int>(m_slice.estimatedSeconds / 60.0 + 0.5);
+    QMessageBox box(QMessageBox::Question, "An Drucker senden",
+        QString::fromUtf8("%1.gcode an %2 (%3) schicken?\n\nca. %4 h %5 min · %6 g Filament")
+            .arg(gcodeBaseName(), PrinterLink::kindName(m_printer->config().kind), m_printer->config().url)
+            .arg(min / 60).arg(min % 60).arg(m_slice.filamentGrams, 0, 'f', 1),
+        QMessageBox::NoButton, this);
+    QPushButton* bPrint = box.addButton(QString::fromUtf8("Hochladen und drucken"), QMessageBox::AcceptRole);
+    QPushButton* bUpload = box.addButton(QString::fromUtf8("Nur hochladen"), QMessageBox::AcceptRole);
+    box.addButton(QString::fromUtf8("Abbrechen"), QMessageBox::RejectRole);
+    box.setDefaultButton(bPrint);
+    box.exec();
+    if (box.clickedButton() != bPrint && box.clickedButton() != bUpload) return;
+    const bool start = box.clickedButton() == bPrint;
+    statusBar()->showMessage(QString::fromUtf8("Sende G-Code an den Drucker …"));
+    m_printer->upload(QByteArray::fromStdString(m_slice.gcode), gcodeBaseName() + ".gcode", start, [this, start](bool ok, QString msg) {
+        if (!ok) {
+            statusBar()->clearMessage();
+            QMessageBox::warning(this, "An Drucker senden", msg);
+            return;
+        }
+        statusBar()->showMessage(msg, 8000);
+        if (start) {
+            m_printPoll->start(5000);
+            pollPrinter();
+        }
+    });
+}
+
+void MainWindow::pollPrinter()
+{
+    m_printer->status([this](PrinterLink::Status s) {
+        if (!s.ok) {
+            m_printerStatus->setText(QString::fromUtf8("Drucker: nicht erreichbar"));
+            m_printerStatus->setToolTip(s.error);
+            return;
+        }
+        QString text = QString::fromUtf8("Drucker: %1").arg(s.state);
+        if (s.printing || s.progress > 0) {
+            text += QString::fromUtf8(" %1 %").arg(s.progress * 100, 0, 'f', 0);
+            if (s.secondsLeft >= 0) text += QString::fromUtf8(" · noch %1:%2 h").arg(s.secondsLeft / 3600).arg((s.secondsLeft / 60) % 60, 2, 10, QChar('0'));
+        }
+        m_printerStatus->setText(text);
+        m_printerStatus->setToolTip(s.file);
+        m_printerStatus->show();
+        if (!s.printing && s.state != QString::fromUtf8("Pausiert")) m_printPoll->stop();
+    });
+}
+
 void MainWindow::cmdSaveGcode()
 {
     if (!m_slice.ok) {
         startSlice([this] { if (m_slice.ok) cmdSaveGcode(); });
         return;
     }
-    QString base = m_filePath.isEmpty() ? QString::fromStdString(m_doc.name()) : QFileInfo(m_filePath).completeBaseName();
-    if (m_split.ok && m_activePart >= 0 && m_activePart < static_cast<int>(m_split.parts.size()) && !m_doc.splitPlan().empty())
-        base += "_" + QString::fromStdString(m_split.parts[static_cast<size_t>(m_activePart)].name).section(' ', 0, 1).replace(' ', '-').toLower();
-    else if (plateIndex() >= 0)
-        base += ensurePlates().plates.size() > 1 ? QString("_bett%1").arg(plateIndex() + 1) : QString("_alle-teile");
-    const QString path = QFileDialog::getSaveFileName(this, "G-Code speichern", base + ".gcode", "G-Code (*.gcode)");
+    const QString path = QFileDialog::getSaveFileName(this, "G-Code speichern", gcodeBaseName() + ".gcode", "G-Code (*.gcode)");
     if (path.isEmpty()) return;
     QFile file(path);
     if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
