@@ -686,7 +686,7 @@ ModifierDialog::ModifierDialog(const fw::PrintModifier& m, QWidget* parent) : QD
     m_sz = mmBox(0.1, 1000, m.sz);
     m_density = mmBox(0, 100, m.infillDensity * 100, " %", 0);
     m_pattern = new QComboBox;
-    m_pattern->addItems({"Linien", "Gitter"});
+    m_pattern->addItems({"Linien", "Gitter", "Gyroid", "Wabe", "Kubisch"});
     m_pattern->setCurrentIndex(m.infillPattern);
 
     auto* form = new QFormLayout;

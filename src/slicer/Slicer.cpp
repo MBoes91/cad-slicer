@@ -62,7 +62,7 @@ Paths boolean(const Paths& a, const Paths& b, ClipperLib::ClipType type)
 // Parallele Fuellinien im Abstand spacing unter dem Winkel angleDeg,
 // beschnitten auf die Region. Das Linienraster ist global ausgerichtet,
 // damit duenne Fuellung ueber die Schichten fluchtet.
-std::vector<Polygon2> lineFill(const Paths& region, double spacing, double angleDeg)
+std::vector<Polygon2> lineFill(const Paths& region, double spacing, double angleDeg, double phase = 0)
 {
     std::vector<Polygon2> result;
     if (region.empty() || spacing <= 0) return result;
@@ -88,8 +88,9 @@ std::vector<Polygon2> lineFill(const Paths& region, double spacing, double angle
     }
 
     const double step = spacing * kScale;
+    const double ph = std::fmod(phase * kScale, step);
     Paths lines;
-    for (double y = std::ceil(minY / step) * step; y <= maxY; y += step) {
+    for (double y = std::ceil((minY - ph) / step) * step + ph; y <= maxY; y += step) {
         const auto yi = static_cast<ClipperLib::cInt>(std::llround(y));
         lines.push_back({IntPoint(minX - 10, yi), IntPoint(maxX + 10, yi)});
     }
@@ -111,6 +112,134 @@ std::vector<Polygon2> lineFill(const Paths& region, double spacing, double angle
         if (poly.size() >= 2) result.push_back(std::move(poly));
     }
     return result;
+}
+
+// Offene Linien (Raumkoordinaten in mm) auf die Region beschneiden
+std::vector<Polygon2> clipOpen(const std::vector<Polygon2>& lines, const Paths& region)
+{
+    std::vector<Polygon2> result;
+    if (lines.empty() || region.empty()) return result;
+    Paths open;
+    for (const auto& l : lines)
+        if (l.size() >= 2) open.push_back(toPath(l));
+    ClipperLib::Clipper c;
+    c.AddPaths(open, ClipperLib::ptSubject, false);
+    c.AddPaths(region, ClipperLib::ptClip, true);
+    ClipperLib::PolyTree tree;
+    c.Execute(ClipperLib::ctIntersection, tree, ClipperLib::pftNonZero, ClipperLib::pftNonZero);
+    Paths out;
+    ClipperLib::OpenPathsFromPolyTree(tree, out);
+    for (const auto& p : out) {
+        Polygon2 poly = toPoly(p);
+        if (poly.size() >= 2) result.push_back(std::move(poly));
+    }
+    return result;
+}
+
+void regionBounds(const Paths& region, double& x0, double& y0, double& x1, double& y1)
+{
+    x0 = y0 = 1e300;
+    x1 = y1 = -1e300;
+    for (const auto& p : region)
+        for (const auto& v : p) {
+            x0 = std::min(x0, v.X / kScale); x1 = std::max(x1, v.X / kScale);
+            y0 = std::min(y0, v.Y / kScale); y1 = std::max(y1, v.Y / kScale);
+        }
+}
+
+// Gyroid: sin(X)cos(Y) + sin(Y)cos(Z) + sin(Z)cos(X) = 0 mit Zellgroesse 'cell' (mm).
+// Fuer jede Hoehe ist das eine Schar geschwungener Kurven; je Kurve wird y(x) geschlossen geloest.
+std::vector<Polygon2> gyroidFill(const Paths& region, double cell, double z)
+{
+    std::vector<Polygon2> lines;
+    if (region.empty() || cell <= 0) return lines;
+    double x0, y0, x1, y1;
+    regionBounds(region, x0, y0, x1, y1);
+    const double k = 2 * M_PI / cell;
+    const double Z = z * k;
+    const double sz = std::sin(Z), cz = std::cos(Z);
+    // Bei |cos Z| klein laufen die Kurven eher in y-Richtung: dann x und y tauschen
+    const bool swap = std::abs(cz) < std::abs(sz);
+    const double u0 = swap ? y0 : x0, u1 = swap ? y1 : x1, v0 = swap ? x0 : y0, v1 = swap ? x1 : y1;
+    const double du = cell / 48.0;
+    const int jFrom = static_cast<int>(std::floor(v0 / cell)) - 1, jTo = static_cast<int>(std::ceil(v1 / cell)) + 1;
+    for (int j = jFrom; j <= jTo; ++j) {
+        for (int branch = -1; branch <= 1; branch += 2) {
+            Polygon2 cur;
+            double lastV = 0;
+            for (double u = std::floor(u0 / du) * du - du; u <= u1 + du; u += du) {
+                const double U = u * k;
+                // Normalform: a cos V + b sin V + c = 0
+                // ohne Tausch (X = U, gesucht Y = V): sin U cos V + cos Z sin V + sin Z cos U
+                // mit Tausch (Y = U, gesucht X = V):  sin Z cos V + cos U sin V + sin U cos Z
+                const double a = swap ? sz : std::sin(U);
+                const double b = swap ? std::cos(U) : cz;
+                const double c = swap ? std::sin(U) * cz : sz * std::cos(U);
+                const double r = std::hypot(a, b);
+                bool ok = r > 1e-9 && std::abs(c) <= r;
+                double V = 0;
+                if (ok) {
+                    const double phi = std::atan2(b, a);
+                    V = phi + branch * std::acos(std::clamp(-c / r, -1.0, 1.0)) + 2 * M_PI * j;
+                }
+                const double v = V / k;
+                if (ok && !cur.empty() && std::abs(v - lastV) > cell / 4) ok = false; // Sprung: Kurve neu beginnen
+                if (!ok) {
+                    if (cur.size() >= 2) lines.push_back(std::move(cur));
+                    cur.clear();
+                    if (r > 1e-9 && std::abs(c) <= r) { cur.push_back(swap ? Vec2{v, u} : Vec2{u, v}); lastV = v; }
+                    continue;
+                }
+                cur.push_back(swap ? Vec2{v, u} : Vec2{u, v});
+                lastV = v;
+            }
+            if (cur.size() >= 2) lines.push_back(std::move(cur));
+        }
+    }
+    return clipOpen(lines, region);
+}
+
+// Wabe: Zickzack-Reihen mit flachen Stuecken; benachbarte Reihen liegen an den flachen Stuecken
+// eine Linienbreite nebeneinander, zusammen ergeben sie Sechsecke (in jeder Schicht gleich).
+std::vector<Polygon2> honeycombFill(const Paths& region, double side, double w)
+{
+    std::vector<Polygon2> lines;
+    if (region.empty() || side <= 0) return lines;
+    double x0, y0, x1, y1;
+    regionBounds(region, x0, y0, x1, y1);
+    const double h = side * std::sqrt(3.0) / 2.0;
+    const double pitch = 2 * h + w;     // Abstand gleichartiger Reihen
+    const double period = 3 * side;
+    const double xs = std::floor(x0 / period) * period - period;
+    for (double y = std::floor(y0 / pitch) * pitch - pitch; y <= y1 + pitch; y += pitch) {
+        // Reihe A (Grundlinie y, Spitzen nach oben) und Reihe B (gespiegelt darueber)
+        for (int row = 0; row < 2; ++row) {
+            Polygon2 l;
+            const double base = row == 0 ? y : y + pitch;
+            const double tip = row == 0 ? y + h : y + pitch - h - w;
+            for (double x = xs; x <= x1 + period; x += period) {
+                l.push_back({x, base});
+                l.push_back({x + side, base});
+                l.push_back({x + 1.5 * side, tip});
+                l.push_back({x + 2.5 * side, tip});
+            }
+            l.push_back({std::ceil((x1 + period - xs) / period) * period + xs, base});
+            lines.push_back(std::move(l));
+        }
+    }
+    return clipOpen(lines, region);
+}
+
+// Kubisch: drei Linienscharen (60° versetzt), die mit der Hoehe wandern und so schraeg stehende Wuerfel bilden
+std::vector<Polygon2> cubicFill(const Paths& region, double spacing, double angleDeg, double z)
+{
+    std::vector<Polygon2> lines;
+    const double shift = z / std::sqrt(2.0);
+    for (int k = 0; k < 3; ++k) {
+        auto l = lineFill(region, spacing, angleDeg + 60.0 * k, shift);
+        lines.insert(lines.end(), std::make_move_iterator(l.begin()), std::make_move_iterator(l.end()));
+    }
+    return lines;
 }
 
 double dist2(const Vec2& a, const Vec2& b)
@@ -607,6 +736,12 @@ SliceResult slice(const TopoDS_Shape& bodyIn, const PrinterProfile& pp, const Pr
                     infill = lineFill(area, 2 * w / density, pp.infillAngle);
                     auto cross = lineFill(area, 2 * w / density, pp.infillAngle + 90.0);
                     infill.insert(infill.end(), cross.begin(), cross.end());
+                } else if (static_cast<InfillPattern>(pattern) == InfillPattern::Gyroid) {
+                    infill = gyroidFill(area, 2.35 * w / density, tops[i] - L.height / 2);
+                } else if (static_cast<InfillPattern>(pattern) == InfillPattern::Honeycomb) {
+                    infill = honeycombFill(area, 1.54 * w / density, w);
+                } else if (static_cast<InfillPattern>(pattern) == InfillPattern::Cubic) {
+                    infill = cubicFill(area, 3 * w / density, pp.infillAngle, tops[i] - L.height / 2);
                 } else {
                     infill = lineFill(area, w / density, angle);
                 }

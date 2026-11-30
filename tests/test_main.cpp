@@ -1444,6 +1444,45 @@ static void testDimensionalAccuracy()
     CHECK(std::abs(o5 - 29.8) < 0.02 && std::abs(h5 - 5.0) < 0.03); // Aussenmass schrumpft das Loch mit
 }
 
+static void testInfillPatterns()
+{
+    const TopoDS_Shape cube = BRepPrimAPI_MakeBox(40, 40, 10).Shape();
+    const char* names[] = {"Linien", "Gitter", "Gyroid", "Wabe", "Kubisch"};
+    for (int pat = 0; pat <= 4; ++pat) {
+        fw::PrinterProfile pp;
+        pp.infillPattern = pat;
+        pp.infillDensity = 0.2;
+        const auto t0 = std::chrono::steady_clock::now();
+        const auto r = fw::slice(cube, pp);
+        const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+        CHECK(r.ok);
+        if (!r.ok) continue;
+        // Mittlere Schicht: Fuellungsanteil an der Innenflaeche
+        auto infillLen = [&](size_t li) {
+            double len = 0;
+            for (const auto& tp : r.layers[li].paths)
+                if (tp.type == fw::PathType::Infill)
+                    for (size_t k = 1; k < tp.points.size(); ++k)
+                        len += std::hypot(tp.points[k].x - tp.points[k - 1].x, tp.points[k].y - tp.points[k - 1].y);
+            return len;
+        };
+        const size_t mid = r.layers.size() / 2;
+        const double inner = std::pow(40 - 2 * 2 * pp.lineWidth, 2);
+        const double density = infillLen(mid) * pp.lineWidth / inner;
+        // Muster, die mit der Hoehe wandern, sehen in zwei Schichten verschieden aus
+        auto firstPoint = [&](size_t li) {
+            for (const auto& tp : r.layers[li].paths)
+                if (tp.type == fw::PathType::Infill && !tp.points.empty()) return tp.points.front();
+            return fw::Vec2{0, 0};
+        };
+        const auto a = firstPoint(mid), b = firstPoint(mid + 3);
+        const bool moves = std::hypot(a.x - b.x, a.y - b.y) > 1e-3;
+        std::printf("Fuellung %-8s Dichte %.3f, %s, %.0f ms\n", names[pat], density, moves ? "wandert" : "fest", ms);
+        CHECK(density > 0.14 && density < 0.27);
+        if (pat == 2 || pat == 4) CHECK(moves);
+    }
+}
+
 static void testColorChange()
 {
     fw::PrinterProfile pp;
@@ -1811,6 +1850,7 @@ int main()
     testPrintCheck();
     testCalibration();
     testDimensionalAccuracy();
+    testInfillPatterns();
     testWorkFeatures();
     testThread();
     testPlacement();

@@ -75,7 +75,7 @@ Technik: C++17, Qt 6 (Oberfläche), OpenCascade (CAD-Kernel), Clipper (2D-Polygo
 - Kalibrier-Assistent (Prüfen › Kalibrieren): Temperaturturm mit eingeprägten Temperaturen, Brücke und Überhang; Rückzugstest mit steigender Rückzugslänge (neues Höhen-Ereignis „Rückzugslänge“); Flusstest-Würfel; E-Schritte-Test. Jeweils G-Code speichern oder in der Vorschau ansehen und das Ergebnis mit einem Klick ins Profil übernehmen
 - Maßgenauigkeit (Druckeinstellungen › Maßgenauigkeit): Elefantenfuß-Ausgleich (erste Schicht 0,2 mm nach innen), Löcher bis 30 mm Ø im Radius 0,1 mm größer, Außenmaße anpassen; Überhang-, Stützen- und Deckschicht-Erkennung rechnen weiter mit den echten Konturen
 - Skizze: Erstellungsarten wie in Inventor (Rechteck zwei/drei Punkte und vom Mittelpunkt, Kreis tangential, Bogen drei Punkte/tangential, Polygon ein-/umschrieben), Bemaßung hängt an der Maus, Profilbereiche bei verzweigten Skizzen anklickbar
-- Brim, Gitter- oder Linien-Füllung, Z-Naht hinten, eigene Temperaturen für die erste Schicht
+- Brim, Füllmuster Linien, Gitter, Gyroid, Wabe und Kubisch (auch in Infill-Zonen), Z-Naht hinten, eigene Temperaturen für die erste Schicht
 - Schätzung von Druckzeit, Filamentlänge, Gewicht und Kosten
 - Farbige Schichtvorschau auf dem Druckbett, Druckzeit- und Filamentschätzung
 - G-Code mit `;LAYER:` / `;TYPE:`-Kommentaren (kompatibel mit gängigen G-Code-Viewern)

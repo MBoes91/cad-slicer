@@ -28,7 +28,7 @@ struct HeightEvent {
     std::string color;   // bei FilamentChange: neue Filamentfarbe (#rrggbb, fuer die Vorschau)
 };
 
-enum class InfillPattern { Lines, Grid };
+enum class InfillPattern { Lines, Grid, Gyroid, Honeycomb, Cubic };
 enum class SeamPosition { Nearest, Rear };
 enum class SupportMode { None, Everywhere, BuildPlateOnly };
 enum class IroningMode { Off, AllTops, TopmostOnly };

@@ -136,8 +136,10 @@ const std::vector<SettingDef>& settingDefs()
 
         D("infill_density", "Füllung", "Fülldichte", &P::infillDensity, 0, 1, "%", false,
           "0 % = hohl, 100 % = massiv. Für Gebrauchsteile 20 bis 40 %.", 100.0),
-        C("infill_pattern", "Füllung", "Muster", &P::infillPattern, {"Linien", "Gitter"}, false,
-          "Linien: schnell, Richtung wechselt je Schicht. Gitter: beide Richtungen in jeder Schicht, stabiler."),
+        C("infill_pattern", "Füllung", "Muster", &P::infillPattern, {"Linien", "Gitter", "Gyroid", "Wabe", "Kubisch"}, false,
+          "Linien: schnell, Richtung wechselt je Schicht. Gitter: beide Richtungen in jeder Schicht. "
+          "Gyroid: geschwungene Wände, in alle Richtungen gleich stabil, gut für mechanisch belastete Teile. "
+          "Wabe: Sechsecke, sehr steif bei wenig Material. Kubisch: schräg stehende Würfel, stabil in alle Richtungen und schnell."),
         D("infill_angle", "Füllung", "Winkel", &P::infillAngle, -90, 90, "°", true),
         D("infill_overlap", "Füllung", "Überlappung mit Wand", &P::infillOverlap, 0, 0.5, "%", true,
           "Wie weit die Füllung in die Wände ragt, damit sie gut verbunden ist.", 100.0),
