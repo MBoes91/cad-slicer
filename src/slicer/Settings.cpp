@@ -125,8 +125,12 @@ const std::vector<SettingDef>& settingDefs()
           "Mehr Wände machen das Teil stabiler, besonders bei Schraubenlöchern."),
         B("outer_wall_first", "Wände", "Außenwand zuerst", &P::outerWallFirst, true,
           "Bessere Maßhaltigkeit außen, dafür schlechtere Überhänge."),
-        C("seam_position", "Wände", "Z-Naht", &P::seamPosition, {"Kürzester Weg", "Hinten"}, true,
-          "Wo jede Wandlinie beginnt. \"Hinten\" versteckt die Naht auf der Rückseite."),
+        C("seam_position", "Wände", "Z-Naht", &P::seamPosition, {"Kürzester Weg", "Hinten", "In Ecken", "Zufällig", "Zum Punkt"}, false,
+          "Wo jede Wandlinie beginnt und endet; dort bleibt eine kleine Naht sichtbar. Kürzester Weg: am schnellsten. "
+          "Hinten: auf der Rückseite gesammelt. In Ecken: versteckt in Innenecken bzw. scharfen Kanten, Schicht für Schicht übereinander. "
+          "Zufällig: über den Umfang verteilt, keine sichtbare Linie (gut für runde Teile). Zum Punkt: möglichst nahe an X/Y unten."),
+        D("seam_x", "Wände", "Naht-Punkt X", &P::seamX, -500, 1000, "mm", true, "Bettkoordinate für \"Zum Punkt\" (0 = links)."),
+        D("seam_y", "Wände", "Naht-Punkt Y", &P::seamY, -500, 1000, "mm", true, "Bettkoordinate für \"Zum Punkt\" (220 = hinten)."),
 
         I("top_layers", "Deck-/Bodenschichten", "Deckschichten", &P::topLayers, 0, 50, "", false,
           "Anzahl geschlossener Schichten oben."),

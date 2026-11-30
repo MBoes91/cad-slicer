@@ -291,6 +291,67 @@ void rotateLoopToRear(Polygon2& loop)
     std::rotate(loop.begin(), loop.begin() + static_cast<long>(best), loop.end());
 }
 
+// Naht in eine Ecke legen: Innenecken zuerst, dann scharfe Aussenecken; nahe an der Naht der Schicht darunter
+void rotateLoopToCorner(Polygon2& loop, const std::vector<Vec2>& prevSeams, double w)
+{
+    const size_t n = loop.size();
+    if (n < 3) return;
+    double area = 0;
+    for (size_t i = 0; i < n; ++i) area += loop[i].x * loop[(i + 1) % n].y - loop[(i + 1) % n].x * loop[i].y;
+    const bool ccw = area > 0;
+    size_t best = 0;
+    double bestScore = 1e300;
+    for (size_t i = 0; i < n; ++i) {
+        const Vec2& a = loop[(i + n - 1) % n];
+        const Vec2& b = loop[i];
+        const Vec2& c = loop[(i + 1) % n];
+        const double ux = b.x - a.x, uy = b.y - a.y, vx = c.x - b.x, vy = c.y - b.y;
+        const double lu = std::hypot(ux, uy), lv = std::hypot(vx, vy);
+        if (lu < 1e-9 || lv < 1e-9) continue;
+        const double cross = (ux * vy - uy * vx) / (lu * lv);
+        const double dot = (ux * vx + uy * vy) / (lu * lv);
+        const double turn = std::atan2(cross, dot); // >0 Linkskurve
+        const bool concave = ccw ? turn < 0 : turn > 0;
+        // Kurze Stuecke an Rundungen zaehlen kaum als Ecke
+        const double sharp = std::abs(turn) * std::min(1.0, std::min(lu, lv) / (2 * w));
+        double score = -(concave ? 1.6 : 1.0) * sharp;
+        if (!prevSeams.empty()) {
+            double d = 1e300;
+            for (const auto& p : prevSeams) d = std::min(d, dist2(p, b));
+            score += 0.08 * std::min(std::sqrt(d), 20.0);
+        }
+        if (score < bestScore) { bestScore = score; best = i; }
+    }
+    std::rotate(loop.begin(), loop.begin() + static_cast<long>(best), loop.end());
+}
+
+// Naht an einer zufaelligen Stelle des Umfangs (reproduzierbar je Schicht und Schleife)
+void rotateLoopRandom(Polygon2& loop, unsigned seed)
+{
+    const size_t n = loop.size();
+    if (n < 2) return;
+    double total = 0;
+    for (size_t i = 0; i < n; ++i) total += std::sqrt(dist2(loop[i], loop[(i + 1) % n]));
+    seed = seed * 1103515245u + 12345u;
+    seed ^= seed >> 13;
+    seed *= 2654435761u;
+    double t = (seed % 100000u) / 100000.0 * total;
+    for (size_t i = 0; i < n; ++i) {
+        const Vec2 a = loop[i], b = loop[(i + 1) % n];
+        const double l = std::sqrt(dist2(a, b));
+        if (t <= l) {
+            const double f = l > 1e-12 ? t / l : 0;
+            const Vec2 p{a.x + (b.x - a.x) * f, a.y + (b.y - a.y) * f};
+            size_t start = i + 1;
+            if (f > 1e-6 && f < 1 - 1e-6) loop.insert(loop.begin() + static_cast<long>(i + 1), p);
+            else start = f <= 1e-6 ? i : (i + 1) % n;
+            std::rotate(loop.begin(), loop.begin() + static_cast<long>(start % loop.size()), loop.end());
+            return;
+        }
+        t -= l;
+    }
+}
+
 Paths outerOnly(const Paths& in)
 {
     Paths out;
@@ -820,6 +881,7 @@ SliceResult slice(const TopoDS_Shape& bodyIn, const PrinterProfile& pp, const Pr
         g.startGcode();
         g.comment("LAYER_COUNT:" + std::to_string(n));
 
+        std::vector<Vec2> prevSeams; // Nahtpunkte der Schicht darunter (fuer "In Ecken")
         for (size_t i = 0; i < n; ++i) {
             report(0.80 + 0.20 * static_cast<double>(i) / static_cast<double>(n));
             SlicedLayer& L = res.layers[i];
@@ -846,7 +908,8 @@ SliceResult slice(const TopoDS_Shape& bodyIn, const PrinterProfile& pp, const Pr
             const std::vector<PathType> order = pp.outerWallFirst
                 ? std::vector<PathType>{PathType::Skirt, PathType::Brim, PathType::OuterWall, PathType::InnerWall, PathType::Bridge, PathType::Solid, PathType::Infill, PathType::Support, PathType::Ironing}
                 : std::vector<PathType>{PathType::Skirt, PathType::Brim, PathType::InnerWall, PathType::OuterWall, PathType::Bridge, PathType::Solid, PathType::Infill, PathType::Support, PathType::Ironing};
-            const bool rear = static_cast<SeamPosition>(pp.seamPosition) == SeamPosition::Rear;
+            const auto seamMode = static_cast<SeamPosition>(pp.seamPosition);
+            std::vector<Vec2> seamsHere;
             for (PathType t : order) {
                 const bool isWall = t == PathType::OuterWall || t == PathType::InnerWall;
                 std::vector<Polygon2> loops, lines;
@@ -863,8 +926,13 @@ SliceResult slice(const TopoDS_Shape& bodyIn, const PrinterProfile& pp, const Pr
                         }
                     }
                     used[best] = true;
-                    if (rear && isWall) rotateLoopToRear(loops[best]);
+                    if (isWall && seamMode == SeamPosition::Rear) rotateLoopToRear(loops[best]);
+                    else if (isWall && seamMode == SeamPosition::Corner) rotateLoopToCorner(loops[best], prevSeams, w);
+                    else if (isWall && seamMode == SeamPosition::Random)
+                        rotateLoopRandom(loops[best], static_cast<unsigned>(i * 7919 + ordered.size() * 104729 + c));
+                    else if (isWall && seamMode == SeamPosition::Point) rotateLoopTo(loops[best], {pp.seamX, pp.seamY});
                     else rotateLoopTo(loops[best], pos);
+                    if (isWall) seamsHere.push_back(loops[best].front());
                     pos = loops[best].front();
                     ordered.push_back({t, loops[best], true});
                 }
@@ -873,6 +941,7 @@ SliceResult slice(const TopoDS_Shape& bodyIn, const PrinterProfile& pp, const Pr
                 for (auto& l : lines) ordered.push_back({t, std::move(l), false});
             }
             L.paths = std::move(ordered);
+            prevSeams = std::move(seamsHere);
 
             // Ueberhaenge: Wandabschnitte ausserhalb der (um den erlaubten Versatz erweiterten) Schicht darunter
             if (pp.overhangDetect && i > 0) {

@@ -29,7 +29,7 @@ struct HeightEvent {
 };
 
 enum class InfillPattern { Lines, Grid, Gyroid, Honeycomb, Cubic };
-enum class SeamPosition { Nearest, Rear };
+enum class SeamPosition { Nearest, Rear, Corner, Random, Point };
 enum class SupportMode { None, Everywhere, BuildPlateOnly };
 enum class IroningMode { Off, AllTops, TopmostOnly };
 
@@ -103,6 +103,7 @@ struct PrinterProfile {
     int perimeters = 2;
     bool outerWallFirst = false;
     int seamPosition = static_cast<int>(SeamPosition::Nearest);
+    double seamX = 110.0, seamY = 220.0; // Zielpunkt auf dem Bett fuer SeamPosition::Point
 
     // Deck-/Bodenschichten
     int topLayers = 4;

@@ -1483,6 +1483,62 @@ static void testInfillPatterns()
     }
 }
 
+static void testSeamModes()
+{
+    // L-Form: eine Innenecke bei (10, 10)
+    const TopoDS_Shape L = BRepAlgoAPI_Fuse(BRepPrimAPI_MakeBox(30, 10, 4).Shape(), BRepPrimAPI_MakeBox(10, 30, 4).Shape()).Shape();
+    auto outerSeams = [](const fw::SliceResult& r) {
+        std::vector<fw::Vec2> s;
+        for (const auto& layer : r.layers)
+            for (const auto& tp : layer.paths)
+                if (tp.type == fw::PathType::OuterWall && tp.closed && !tp.points.empty()) { s.push_back(tp.points.front()); break; }
+        return s;
+    };
+    fw::PrinterProfile pp;
+    pp.skirtLoops = 0;
+    pp.seamPosition = static_cast<int>(fw::SeamPosition::Corner);
+    const auto r = fw::slice(L, pp);
+    CHECK(r.ok);
+    // Bettlage: Teil ist zentriert, Innenecke liegt relativ zur Teil-Ecke (min x, min y) bei (10, 10) minus halbe Linienbreite
+    double x0 = 1e9, y0 = 1e9;
+    for (const auto& tp : r.layers[3].paths)
+        if (tp.type == fw::PathType::OuterWall) for (const auto& p : tp.points) { x0 = std::min(x0, p.x); y0 = std::min(y0, p.y); }
+    int atCorner = 0;
+    const auto seams = outerSeams(r);
+    for (const auto& p : seams) {
+        // Wandmitte der Innenecke: (10 - 0,2) ab Teilecke, x0 liegt 0,2 innen
+        if (std::hypot(p.x - (x0 + 9.6), p.y - (y0 + 9.6)) < 0.3) ++atCorner;
+    }
+    std::printf("Naht in Ecken: %d von %zu Schichten in der Innenecke\n", atCorner, seams.size());
+    CHECK(atCorner >= static_cast<int>(seams.size()) - 1);
+
+    // Zufaellig am Zylinder: Nahtwinkel streuen ueber den Umfang
+    pp.seamPosition = static_cast<int>(fw::SeamPosition::Random);
+    const auto rc = fw::slice(BRepPrimAPI_MakeCylinder(10, 6).Shape(), pp);
+    CHECK(rc.ok);
+    double cx = 0, cy = 0;
+    {
+        double a = 1e9, b = -1e9, c = 1e9, d = -1e9;
+        for (const auto& tp : rc.layers[5].paths)
+            if (tp.type == fw::PathType::OuterWall) for (const auto& p : tp.points) { a = std::min(a, p.x); b = std::max(b, p.x); c = std::min(c, p.y); d = std::max(d, p.y); }
+        cx = (a + b) / 2; cy = (c + d) / 2;
+    }
+    int quadrants[4] = {0, 0, 0, 0};
+    for (const auto& p : outerSeams(rc)) {
+        const int q = (p.x > cx ? 1 : 0) + (p.y > cy ? 2 : 0);
+        ++quadrants[q];
+    }
+    std::printf("Naht zufaellig: Quadranten %d %d %d %d\n", quadrants[0], quadrants[1], quadrants[2], quadrants[3]);
+    for (int q : quadrants) CHECK(q >= 2);
+
+    // Zum Punkt: rechts vorne auf dem Bett
+    pp.seamPosition = static_cast<int>(fw::SeamPosition::Point);
+    pp.seamX = 220;
+    pp.seamY = 0;
+    const auto rp = fw::slice(BRepPrimAPI_MakeCylinder(10, 6).Shape(), pp);
+    for (const auto& p : outerSeams(rp)) CHECK(p.x > cx + 6 && p.y < cy - 6);
+}
+
 static void testColorChange()
 {
     fw::PrinterProfile pp;
@@ -1851,6 +1907,7 @@ int main()
     testCalibration();
     testDimensionalAccuracy();
     testInfillPatterns();
+    testSeamModes();
     testWorkFeatures();
     testThread();
     testPlacement();
