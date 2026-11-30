@@ -319,8 +319,9 @@ std::string serializeProfile(const PrinterProfile& p)
         }
         o << '\n';
     }
+    o << "start_color = " << p.startColor << '\n';
     for (const auto& e : p.events)
-        o << "event = " << e.z << ';' << static_cast<int>(e.type) << ';' << e.value << ';' << escape(e.gcode) << '\n';
+        o << "event2 = " << e.z << ';' << static_cast<int>(e.type) << ';' << e.value << ';' << e.color << ';' << escape(e.gcode) << '\n';
     return o.str();
 }
 
@@ -340,13 +341,15 @@ bool deserializeProfile(const std::string& text, PrinterProfile& p, std::string*
         const std::string val = trim(line.substr(eq + 1));
         try {
             if (key == "name") { p.name = unescape(val); continue; }
-            if (key == "event") {
+            if (key == "start_color") { p.startColor = val; continue; }
+            if (key == "event" || key == "event2") {
                 HeightEvent e;
                 std::istringstream es(val);
                 std::string part;
                 std::getline(es, part, ';'); e.z = toDouble(part);
                 std::getline(es, part, ';'); e.type = static_cast<HeightEventType>(toInt(part));
                 std::getline(es, part, ';'); e.value = toDouble(part);
+                if (key == "event2") { std::getline(es, part, ';'); e.color = trim(part); }
                 std::string rest;
                 std::getline(es, rest);
                 e.gcode = unescape(rest);

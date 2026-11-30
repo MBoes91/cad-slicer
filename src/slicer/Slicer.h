@@ -39,6 +39,9 @@ struct SliceResult {
     std::string gcode;
     std::vector<SlicedLayer> layers;   // fuer die Schichtvorschau
     std::vector<std::string> warnings;
+    // Filamentverbrauch je Farbe (bei Filamentwechseln), in Druckreihenfolge
+    struct ColorUse { std::string color; int fromLayer; double grams; };
+    std::vector<ColorUse> colors;
     double filamentMm = 0;
     double filamentGrams = 0;
     double filamentCost = 0;

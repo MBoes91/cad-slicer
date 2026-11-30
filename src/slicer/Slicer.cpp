@@ -655,7 +655,14 @@ SliceResult slice(const TopoDS_Shape& bodyIn, const PrinterProfile& pp, const Pr
             report(0.80 + 0.20 * static_cast<double>(i) / static_cast<double>(n));
             SlicedLayer& L = res.layers[i];
             g.comment("LAYER:" + std::to_string(i));
-            for (const auto& e : L.events) g.heightEvent(e);
+            for (const auto& e : L.events) {
+                if (e.type == HeightEventType::FilamentChange) {
+                    if (res.colors.empty()) res.colors.push_back({pp.startColor, 0, 0});
+                    res.colors.back().grams = g.filamentUsedMm(); // vorlaeufig: Stand in mm, unten umgerechnet
+                    res.colors.push_back({e.color.empty() ? std::string("#888888") : e.color, static_cast<int>(i), 0});
+                }
+                g.heightEvent(e);
+            }
             if (i == 1) {
                 if (pp.nozzleTemp != pp.nozzleTempFirstLayer) g.raw("M104 S" + std::to_string(pp.nozzleTemp));
                 if (pp.bedTemp != pp.bedTempFirstLayer) g.raw("M140 S" + std::to_string(pp.bedTemp));
@@ -866,6 +873,16 @@ SliceResult slice(const TopoDS_Shape& bodyIn, const PrinterProfile& pp, const Pr
         const double areaMm2 = M_PI * pp.filamentDiameter * pp.filamentDiameter / 4.0;
         res.filamentGrams = res.filamentMm * areaMm2 / 1000.0 * pp.filamentDensity;
         res.filamentCost = res.filamentGrams / 1000.0 * pp.filamentCostPerKg;
+        if (!res.colors.empty()) {
+            // Zaehlerstaende (mm) in Gramm je Abschnitt umrechnen
+            const double gPerMm = areaMm2 / 1000.0 * pp.filamentDensity;
+            double prev = 0;
+            for (size_t k = 0; k < res.colors.size(); ++k) {
+                const double mark = k + 1 < res.colors.size() ? res.colors[k].grams : res.filamentMm;
+                res.colors[k].grams = (mark - prev) * gPerMm;
+                prev = mark;
+            }
+        }
         std::ostringstream header;
         header << std::fixed << std::setprecision(0) << ";TIME:" << res.estimatedSeconds << '\n'
                << std::setprecision(4) << ";Filament used: " << res.filamentMm / 1000.0 << "m\n";

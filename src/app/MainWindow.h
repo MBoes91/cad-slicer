@@ -132,6 +132,7 @@ private:
     void cmdSaveGcode();
     void cmdPrintSettings();
     void cmdAddEventAtLayer();
+    void cmdColorChange();
     void cmdAddModifier(fw::PrintModifier::Role role);
     void cmdEditModifier(int index);
     void displayModifiers(const gp_Vec& shift, const std::vector<fw::PrintModifier>* mods = nullptr);
@@ -295,6 +296,7 @@ private:
     class QComboBox* m_partCombo = nullptr;
     Handle(ToolpathPreview) m_previewAis;
     bool m_printPreview = false;
+    class QCheckBox* m_colorViewBox = nullptr; // Vorschau in Filamentfarben
     std::map<QTreeWidgetItem*, fw::FeaturePtr> m_itemFeature;
 
     // Datei / Verlauf

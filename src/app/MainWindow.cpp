@@ -75,6 +75,7 @@
 #include <QStackedWidget>
 #include <QSettings>
 #include <QCheckBox>
+#include <QColorDialog>
 #include <QDialogButtonBox>
 #include <QFormLayout>
 #include <QDoubleSpinBox>
@@ -870,6 +871,8 @@ void MainWindow::buildRibbon()
     auto* aExitPrint = act("3D-Druck\nbeenden", Icon::Close, {}, [this] { exitPrintEnvironment(); });
     m_actExitPrint = aExitPrint; m_actSlice = aSlice; m_actSaveGcode = aSave;
 
+    auto* aColor = act("Farbwechsel", Icon::ColorChange, {}, [this] { cmdColorChange(); });
+    aColor->setToolTip(QString::fromUtf8("Ab der angezeigten Schicht mit einer anderen Filamentfarbe weiterdrucken (M600)"));
     auto* aEvent = act("Ereignis", Icon::Pause, {}, [this] { cmdAddEventAtLayer(); });
     aEvent->setToolTip(QString::fromUtf8("Pause, Filamentwechsel, Temperatur o. Ä. ab der angezeigten Schicht einfügen"));
 
@@ -1006,6 +1009,7 @@ void MainWindow::buildRibbon()
     m_layerSlider->setEnabled(false);
     m_layerLabel = new QLabel("Schicht: –");
     m_layerLabel->setStyleSheet("font-size: 11px;");
+    m_layerLabel->setMinimumWidth(QFontMetrics(m_layerLabel->font()).horizontalAdvance(QString::fromUtf8("888/888 · Z 888.88 · h 0.28 mm ⚑")) + 8);
     connect(m_layerSlider, &QSlider::valueChanged, this, [this] { updatePreview(); });
     auto* layerPanel = new QWidget;
     auto* lv = new QVBoxLayout(layerPanel);
@@ -1013,7 +1017,19 @@ void MainWindow::buildRibbon()
     auto* sliderCol = new QVBoxLayout;
     sliderCol->addWidget(m_layerLabel);
     sliderCol->addWidget(m_layerSlider);
+    m_colorViewBox = new QCheckBox("Filamentfarben");
+    m_colorViewBox->setStyleSheet("font-size: 11px;");
+    m_colorViewBox->setToolTip(QString::fromUtf8("Vorschau in den Farben der Filamentwechsel statt nach Linienart"));
+    connect(m_colorViewBox, &QCheckBox::toggled, this, [this] { updatePreview(); });
+    sliderCol->addWidget(m_colorViewBox);
     sliderRow->addLayout(sliderCol);
+    auto* colorButton = new QToolButton;
+    colorButton->setDefaultAction(aColor);
+    colorButton->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
+    colorButton->setIconSize(QSize(32, 32));
+    colorButton->setAutoRaise(true);
+    colorButton->setMinimumWidth(76);
+    sliderRow->addWidget(colorButton);
     auto* eventButton = new QToolButton;
     eventButton->setDefaultAction(aEvent);
     eventButton->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
@@ -1059,7 +1075,7 @@ void MainWindow::buildRibbon()
     m_docActions.push_back(aLayFlat);
     {
         m_partCombo = new QComboBox;
-        m_partCombo->setMinimumWidth(250);
+        m_partCombo->setMinimumWidth(190);
         m_partCombo->setToolTip(QString::fromUtf8("Teil, das geslict und gespeichert wird"));
         connect(m_partCombo, &QComboBox::activated, this, [this](int i) {
             if (i == m_activePart) return;
@@ -3290,7 +3306,13 @@ void MainWindow::sliceFinished()
         .arg(m_slice.filamentMm / 1000.0, 0, 'f', 2)
         .arg(m_slice.filamentGrams, 0, 'f', 1)
         .arg(m_slice.filamentCost, 0, 'f', 2)
-        .arg(slowed > 0 ? QString::fromUtf8(" · %1 Schichten wegen Mindestschichtzeit langsamer").arg(slowed) : QString()));
+        .arg(slowed > 0 ? QString::fromUtf8(" · %1 Schichten wegen Mindestschichtzeit langsamer").arg(slowed) : QString())
+        + [this] {
+              if (m_slice.colors.empty()) return QString();
+              QStringList parts;
+              for (const auto& c : m_slice.colors) parts << QString::fromUtf8("%1 g").arg(c.grams, 0, 'f', 1);
+              return QString::fromUtf8(" · Farben: ") + parts.join(" / ");
+          }());
     if (!m_slice.warnings.empty()) {
         QStringList w;
         for (const auto& s : m_slice.warnings) w << QString::fromUtf8(s.c_str());
@@ -3400,6 +3422,81 @@ void MainWindow::cmdAddEventAtLayer()
     startSlice([this, layer] { m_layerSlider->setValue(layer); });
 }
 
+void MainWindow::cmdColorChange()
+{
+    if (!m_slice.ok) {
+        startSlice([this] { if (m_slice.ok) cmdColorChange(); });
+        return;
+    }
+    if (!m_printPreview) setPrintPreview(true);
+    const int layer = m_layerSlider->value();
+    const auto& L = m_slice.layers[static_cast<size_t>(layer - 1)];
+    const double z = L.z - L.height;
+    if (layer <= 1) {
+        QMessageBox::information(this, "Farbwechsel", QString::fromUtf8("Bitte im Schieberegler die erste Schicht in der neuen Farbe wählen."));
+        return;
+    }
+    // Farbe bis hierher: Startfarbe oder letzter Wechsel darunter
+    QColor before(QString::fromStdString(m_profile.startColor));
+    bool first = true;
+    for (const auto& e : m_profile.events)
+        if (e.type == fw::HeightEventType::FilamentChange && e.z < z - 1e-6) {
+            first = false;
+            if (QColor(QString::fromStdString(e.color)).isValid()) before = QColor(QString::fromStdString(e.color));
+        }
+    if (!before.isValid()) before = QColor(232, 232, 232);
+    QColor after = before.lightness() > 128 ? QColor(214, 60, 48) : QColor(240, 240, 240);
+
+    QDialog dlg(this);
+    dlg.setWindowTitle("Farbwechsel");
+    auto* form = new QFormLayout;
+    form->addRow("Ab Schicht:", new QLabel(QString::fromUtf8("%1  (Z = %2 mm)").arg(layer).arg(z, 0, 'f', 2)));
+    auto colorButton = [&dlg](QColor* c) {
+        auto* b = new QPushButton;
+        b->setMinimumSize(120, 26);
+        auto paint = [b, c] {
+            b->setText(c->name());
+            b->setStyleSheet(QString("background: %1; color: %2; border: 1px solid #8a93a0; border-radius: 3px;")
+                                 .arg(c->name(), c->lightness() > 140 ? "#202020" : "#ffffff"));
+        };
+        paint();
+        QObject::connect(b, &QPushButton::clicked, &dlg, [b, c, paint] {
+            const QColor n = QColorDialog::getColor(*c, b, "Filamentfarbe");
+            if (n.isValid()) { *c = n; paint(); }
+        });
+        return b;
+    };
+    auto* beforeButton = colorButton(&before);
+    beforeButton->setEnabled(first); // spaetere Farben ergeben sich aus den vorigen Wechseln
+    form->addRow("Farbe bisher:", beforeButton);
+    form->addRow("Neue Farbe:", colorButton(&after));
+    auto* hint = new QLabel(QString::fromUtf8(
+        "Der Drucker hält vor dieser Schicht an (M600), hebt die Düse an und fährt zur Seite. "
+        "Am Display wechselst du das Filament und setzt den Druck fort.\n"
+        "Kennt die Firmware kein M600, stattdessen über \"Ereignis\" eine Pause einfügen."));
+    hint->setWordWrap(true);
+    hint->setMaximumWidth(360);
+    hint->setStyleSheet("color: #5a6270;");
+    form->addRow(hint);
+    auto* lay = new QVBoxLayout(&dlg);
+    lay->addLayout(form);
+    auto* bb = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+    connect(bb, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
+    connect(bb, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+    lay->addWidget(bb);
+    if (dlg.exec() != QDialog::Accepted) return;
+
+    if (first) m_profile.startColor = before.name().toStdString();
+    fw::HeightEvent e;
+    e.z = z;
+    e.type = fw::HeightEventType::FilamentChange;
+    e.color = after.name().toStdString();
+    m_profile.events.push_back(e);
+    QSettings().setValue("druckprofil", QByteArray::fromStdString(fw::serializeProfile(m_profile)));
+    m_colorViewBox->setChecked(true);
+    startSlice([this, layer] { m_layerSlider->setValue(layer); });
+}
+
 void MainWindow::updatePreview()
 {
     if (!m_printPreview || !m_slice.ok) return;
@@ -3407,12 +3504,32 @@ void MainWindow::updatePreview()
     const int layer = m_layerSlider->value();
     if (!m_previewAis.IsNull()) ctx->Remove(m_previewAis, false);
     m_previewAis = new ToolpathPreview(m_slice, layer - 1);
+    if (m_colorViewBox && m_colorViewBox->isChecked()) {
+        // Farbe je Schicht aus den Filamentwechseln
+        std::vector<Quantity_Color> colors;
+        QColor current(QString::fromStdString(m_profile.startColor));
+        if (!current.isValid()) current = QColor(232, 232, 232);
+        for (const auto& L : m_slice.layers) {
+            for (const auto& e : L.events)
+                if (e.type == fw::HeightEventType::FilamentChange && QColor(QString::fromStdString(e.color)).isValid())
+                    current = QColor(QString::fromStdString(e.color));
+            colors.emplace_back(current.redF(), current.greenF(), current.blueF(), Quantity_TOC_sRGB);
+        }
+        m_previewAis->setFilamentColors(std::move(colors));
+    }
     ctx->Display(m_previewAis, 0, -1, false);
     const auto& L = m_slice.layers[static_cast<size_t>(layer - 1)];
-    QString text = QString::fromUtf8("Schicht %1/%2 · Z %3 · h %4 mm").arg(layer).arg(m_slice.layers.size()).arg(L.z, 0, 'f', 2).arg(L.height, 0, 'f', 2);
-    for (const auto& e : L.events)
-        text += QString::fromUtf8("  ·  ⚑ ") + QString::fromUtf8(fw::heightEventName(e.type));
+    QString text = QString::fromUtf8("%1/%2 · Z %3 · h %4 mm").arg(layer).arg(m_slice.layers.size()).arg(L.z, 0, 'f', 2).arg(L.height, 0, 'f', 2);
+    QStringList evNames;
+    for (const auto& e : L.events) {
+        QString n = QString::fromUtf8(fw::heightEventName(e.type));
+        if (e.type == fw::HeightEventType::FilamentChange && !e.color.empty())
+            n += " → " + QString::fromStdString(e.color);
+        evNames << n;
+    }
+    if (!evNames.isEmpty()) text += QString::fromUtf8(" ⚑");
     m_layerLabel->setText(text);
+    m_layerLabel->setToolTip(evNames.isEmpty() ? QString() : QString::fromUtf8("Vor dieser Schicht: ") + evNames.join(", "));
     m_view->redraw();
 }
 

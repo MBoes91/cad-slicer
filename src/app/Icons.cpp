@@ -1146,6 +1146,27 @@ void paint(Icon kind, QPainter& p)
         dot(p, {32, 60}, 3.2);
         break;
     }
+    case Icon::ColorChange: {
+        // Zweifarbiger Stapel: unten hell, oben rot, dazu ein Wechselpfeil
+        const Tone red{QColor(250, 170, 160), QColor(222, 86, 72), QColor(176, 52, 42)};
+        const Iso s{QPointF(26, 36), 1.0};
+        isoBox(p, s, 0, 0, -12, 18, 18, 4, kGrey, 1.1);
+        isoBox(p, s, 0, 0, -7, 18, 18, 4, kGrey, 1.1);
+        isoBox(p, s, 0, 0, -2, 18, 18, 4, red, 1.1);
+        QRadialGradient g(QPointF(44, 18), 16);
+        g.setColorAt(0, kAmberTone.top);
+        g.setColorAt(1, kAmberTone.right);
+        p.setPen(QPen(kAmberDark, 1.4));
+        p.setBrush(g);
+        p.drawEllipse(QPointF(46, 18), 13, 13);
+        p.setPen(QPen(Qt::white, 2.4, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        p.setBrush(Qt::NoBrush);
+        p.drawArc(QRectF(39, 11, 14, 14), 30 * 16, 240 * 16);
+        p.setBrush(Qt::white);
+        p.setPen(Qt::NoPen);
+        p.drawPolygon(QPolygonF({QPointF(50.5, 8.5), QPointF(54.5, 15.5), QPointF(47, 15)}));
+        break;
+    }
     case Icon::Properties: {
         // Koerper auf einer Waage (Masse und Volumen)
         const Iso s{QPointF(32, 26), 1.25};

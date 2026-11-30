@@ -24,6 +24,7 @@ struct HeightEvent {
     HeightEventType type = HeightEventType::Pause;
     double value = 0.0;
     std::string gcode;   // bei CustomGcode; bei Pause optional die Displaymeldung
+    std::string color;   // bei FilamentChange: neue Filamentfarbe (#rrggbb, fuer die Vorschau)
 };
 
 enum class InfillPattern { Lines, Grid };
@@ -160,6 +161,7 @@ struct PrinterProfile {
 
     // Hoehen-Ereignisse
     std::vector<HeightEvent> events;
+    std::string startColor = "#e8e8e8"; // Filamentfarbe zu Beginn (Vorschau bei Farbwechseln)
 };
 
 // Mitgelieferte Profile fuer den Ender 3 V2.

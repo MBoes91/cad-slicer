@@ -1293,6 +1293,36 @@ static void testMinLayerTime()
     CHECK(big.ok && bigSlowed == 0);
 }
 
+static void testColorChange()
+{
+    fw::PrinterProfile pp;
+    pp.startColor = "#ffffff";
+    fw::HeightEvent e;
+    e.z = 3.0;
+    e.type = fw::HeightEventType::FilamentChange;
+    e.color = "#d03030";
+    pp.events.push_back(e);
+    const auto r = fw::slice(BRepPrimAPI_MakeBox(20, 20, 6).Shape(), pp);
+    CHECK(r.ok);
+    CHECK(r.gcode.find("M600") != std::string::npos && r.gcode.find("#d03030") != std::string::npos);
+    CHECK(r.colors.size() == 2);
+    if (r.colors.size() == 2) {
+        std::printf("Farbwechsel: %s %.2f g ab Schicht %d, %s %.2f g ab Schicht %d\n", r.colors[0].color.c_str(), r.colors[0].grams,
+                    r.colors[0].fromLayer, r.colors[1].color.c_str(), r.colors[1].grams, r.colors[1].fromLayer);
+        CHECK(r.colors[0].color == "#ffffff" && r.colors[1].color == "#d03030");
+        CHECK(r.colors[1].fromLayer == 15);
+        CHECK(std::abs(r.colors[0].grams + r.colors[1].grams - r.filamentGrams) < 0.01);
+        CHECK(r.colors[0].grams > 0.3 * r.filamentGrams && r.colors[1].grams > 0.3 * r.filamentGrams);
+    }
+    // Farbe und Startfarbe werden gespeichert
+    fw::PrinterProfile q;
+    CHECK(fw::deserializeProfile(fw::serializeProfile(pp), q));
+    CHECK(q.startColor == "#ffffff" && q.events.size() == 1 && q.events[0].color == "#d03030");
+    // Alte Profile (event = ...) lassen sich weiter lesen
+    fw::PrinterProfile o;
+    CHECK(fw::deserializeProfile("event = 5;1;0;\n", o) && o.events.size() == 1 && o.events[0].type == fw::HeightEventType::FilamentChange);
+}
+
 static void testArrange()
 {
     // Vier Quader 60x40x10, einer 150x30x5 (laenger als die halbe Breite), einer zu gross
@@ -1626,6 +1656,7 @@ int main()
     testAdaptiveLayers();
     testCombing();
     testMinLayerTime();
+    testColorChange();
     testWorkFeatures();
     testThread();
     testPlacement();

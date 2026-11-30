@@ -43,8 +43,12 @@ void ToolpathPreview::Compute(const Handle(PrsMgr_PresentationManager)&,
     for (int i = 0; i <= last; ++i) {
         const auto& L = m_result.layers[static_cast<size_t>(i)];
         for (const auto& tp : L.paths) {
-            const Quantity_Color col = colorFor(tp.type, i == last);
             const double k0 = i == last ? 1.0 : 0.75;
+            Quantity_Color col = colorFor(tp.type, i == last);
+            if (static_cast<size_t>(i) < m_filament.size()) {
+                const auto& f = m_filament[static_cast<size_t>(i)];
+                col = Quantity_Color(f.Red() * k0, f.Green() * k0, f.Blue() * k0, Quantity_TOC_RGB);
+            }
             const Quantity_Color over(1.0 * k0, 0.85 * k0, 0.10 * k0, Quantity_TOC_sRGB); // Ueberhang: gelb
             const size_t n = tp.points.size();
             const size_t segs = tp.closed ? n : n - 1;

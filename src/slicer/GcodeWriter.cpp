@@ -75,7 +75,8 @@ void GcodeWriter::heightEvent(const HeightEvent& e)
         m_out << std::setprecision(3) << "G0 Z" << liftZ << " F600\n"
               << "G0 X" << m_p.pauseParkX << " Y" << m_p.pauseParkY << " F6000\n";
         if (e.type == HeightEventType::FilamentChange) {
-            m_out << "M600 ; Filamentwechsel (Bedienung am Display)\n";
+            if (!e.color.empty()) m_out << "M117 Filament wechseln: " << e.color << '\n';
+            m_out << "M600 ; Filamentwechsel (Bedienung am Display)" << (e.color.empty() ? "" : ", neue Farbe " + e.color) << '\n';
         } else {
             const std::string msg = e.gcode.empty() ? "Pause - Klick zum Fortsetzen" : e.gcode;
             m_out << "M400\nM117 " << msg << "\nM0 " << msg << '\n';
