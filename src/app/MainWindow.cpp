@@ -752,14 +752,14 @@ void MainWindow::cmdCalibrate()
         auto* gen = new QPushButton(QString::fromUtf8("G-Code für den Turm speichern …"));
         auto* prev = new QPushButton("Vorschau");
         f->addRow(genRow(gen, prev));
-        connect(prev, &QPushButton::clicked, &dlg, [=, this] { preview(fw::temperatureTower(m_profile, hot->value(), cold->value(), step->value())); });
+        connect(prev, &QPushButton::clicked, &dlg, [=] { preview(fw::temperatureTower(m_profile, hot->value(), cold->value(), step->value())); });
         auto* best = new QComboBox;
         auto* apply = new QPushButton(QString::fromUtf8("Übernehmen"));
         auto* row = new QHBoxLayout;
         row->addWidget(best, 1);
         row->addWidget(apply);
         f->addRow(QString::fromUtf8("Bester Block"), row);
-        auto refresh = [=, this] {
+        auto refresh = [=] {
             const auto cp = fw::temperatureTower(m_profile, hot->value(), cold->value(), step->value());
             const int keep = best->currentData().toInt();
             best->clear();
@@ -770,11 +770,11 @@ void MainWindow::cmdCalibrate()
         };
         refresh();
         for (QSpinBox* sb : {hot, cold, step}) connect(sb, &QSpinBox::valueChanged, &dlg, refresh);
-        connect(gen, &QPushButton::clicked, &dlg, [=, this] {
+        connect(gen, &QPushButton::clicked, &dlg, [=] {
             const auto cp = fw::temperatureTower(m_profile, hot->value(), cold->value(), step->value());
             sliceAndSave(cp, QString("temperaturturm_%1-%2.gcode").arg(hot->value()).arg(cold->value()));
         });
-        connect(apply, &QPushButton::clicked, &dlg, [=, this] {
+        connect(apply, &QPushButton::clicked, &dlg, [=] {
             const int t = best->currentData().toInt();
             m_profile.nozzleTemp = t;
             m_profile.nozzleTempFirstLayer = t + 5;
@@ -802,14 +802,14 @@ void MainWindow::cmdCalibrate()
         auto* gen = new QPushButton(QString::fromUtf8("G-Code für den Rückzugstest speichern …"));
         auto* prev = new QPushButton("Vorschau");
         f->addRow(genRow(gen, prev));
-        connect(prev, &QPushButton::clicked, &dlg, [=, this] { preview(fw::retractionTest(m_profile, from->value(), to->value(), step->value())); });
+        connect(prev, &QPushButton::clicked, &dlg, [=] { preview(fw::retractionTest(m_profile, from->value(), to->value(), step->value())); });
         auto* best = new QComboBox;
         auto* apply = new QPushButton(QString::fromUtf8("Übernehmen"));
         auto* row = new QHBoxLayout;
         row->addWidget(best, 1);
         row->addWidget(apply);
         f->addRow(QString::fromUtf8("Bester Abschnitt"), row);
-        auto refresh = [=, this] {
+        auto refresh = [=] {
             const auto cp = fw::retractionTest(m_profile, from->value(), to->value(), step->value());
             best->clear();
             for (const auto& sct : cp.sections) best->addItem(QString::fromStdString(sct.label), sct.value);
@@ -817,11 +817,11 @@ void MainWindow::cmdCalibrate()
         };
         refresh();
         for (QDoubleSpinBox* sb : {from, to, step}) connect(sb, &QDoubleSpinBox::valueChanged, &dlg, refresh);
-        connect(gen, &QPushButton::clicked, &dlg, [=, this] {
+        connect(gen, &QPushButton::clicked, &dlg, [=] {
             const auto cp = fw::retractionTest(m_profile, from->value(), to->value(), step->value());
             sliceAndSave(cp, "rueckzugstest.gcode");
         });
-        connect(apply, &QPushButton::clicked, &dlg, [=, this] {
+        connect(apply, &QPushButton::clicked, &dlg, [=] {
             m_profile.retractLength = best->currentData().toDouble();
             saveProfile();
             status->setText(QString::fromUtf8("Übernommen: Rückzug %1 mm.").arg(m_profile.retractLength, 0, 'f', 1));
@@ -840,21 +840,21 @@ void MainWindow::cmdCalibrate()
         auto* gen = new QPushButton(QString::fromUtf8("G-Code für den Flusstest speichern …"));
         auto* prev = new QPushButton("Vorschau");
         f->addRow(genRow(gen, prev));
-        connect(prev, &QPushButton::clicked, &dlg, [=, this] { preview(fw::flowCube(m_profile)); });
+        connect(prev, &QPushButton::clicked, &dlg, [=] { preview(fw::flowCube(m_profile)); });
         auto* measured = spinD(0.2, 3, expected, 0.01, 2, " mm");
         f->addRow("Gemessene Wand", measured);
         auto* result = new QLabel;
         f->addRow("Neuer Fluss", result);
         auto* apply = new QPushButton(QString::fromUtf8("Übernehmen"));
         f->addRow(apply);
-        auto refresh = [=, this] {
+        auto refresh = [=] {
             const double nf = fw::flowFromMeasurement(m_profile.flowPercent, expected, measured->value());
             result->setText(QString::fromUtf8("<b>%1 %</b> (bisher %2 %)").arg(nf, 0, 'f', 1).arg(m_profile.flowPercent, 0, 'f', 1));
         };
         refresh();
         connect(measured, &QDoubleSpinBox::valueChanged, &dlg, refresh);
-        connect(gen, &QPushButton::clicked, &dlg, [=, this] { sliceAndSave(fw::flowCube(m_profile), "flusstest.gcode"); });
-        connect(apply, &QPushButton::clicked, &dlg, [=, this] {
+        connect(gen, &QPushButton::clicked, &dlg, [=] { sliceAndSave(fw::flowCube(m_profile), "flusstest.gcode"); });
+        connect(apply, &QPushButton::clicked, &dlg, [=] {
             m_profile.flowPercent = std::round(fw::flowFromMeasurement(m_profile.flowPercent, expected, measured->value()) * 10) / 10;
             saveProfile();
             refresh();
@@ -889,7 +889,7 @@ void MainWindow::cmdCalibrate()
         refresh();
         connect(current, &QDoubleSpinBox::valueChanged, &dlg, refresh);
         connect(rest, &QDoubleSpinBox::valueChanged, &dlg, refresh);
-        connect(gen, &QPushButton::clicked, &dlg, [=, this] {
+        connect(gen, &QPushButton::clicked, &dlg, [=] {
             const QString p = writeFile("E-Schritte-Test", "e-schritte-test.gcode", fw::eStepsTestGcode(m_profile.nozzleTemp, 100));
             if (!p.isEmpty()) status->setText(QString::fromUtf8("Test-G-Code gespeichert: %1").arg(QFileInfo(p).fileName()));
         });
