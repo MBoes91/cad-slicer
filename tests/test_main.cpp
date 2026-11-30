@@ -3,6 +3,12 @@
 #include "core/Expression.h"
 #include "core/PartDocument.h"
 #include "core/PrintPlacement.h"
+#include "core/Thread.h"
+#include <BRepPrimAPI_MakeCylinder.hxx>
+#include <BRepAlgoAPI_Fuse.hxx>
+#include <BRepAlgoAPI_Cut.hxx>
+#include <BRepCheck_Analyzer.hxx>
+#include <chrono>
 #include <BRepBndLib.hxx>
 #include <Bnd_Box.hxx>
 #include "slicer/Settings.h"
@@ -238,6 +244,56 @@ static void testPlacement()
     // Ueber den Rand geschoben: Fehler
     auto c = fw::slice(small, pp, {}, {}, 105, 0);
     CHECK(!c.ok);
+}
+
+static void testThread()
+{
+    // Bolzen M8 x 20 auf einer Platte
+    const TopoDS_Shape plate = BRepPrimAPI_MakeBox(gp_Pnt(-10, -10, -5), 20, 20, 5).Shape();
+    const TopoDS_Shape bolt = BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(0, 0, 0), gp::DZ()), 4, 20).Shape();
+    const TopoDS_Shape body = BRepAlgoAPI_Fuse(plate, bolt).Shape();
+    const double v0 = volume(body);
+    for (auto mode : {fw::ThreadFeature::Mode::Standard, fw::ThreadFeature::Mode::Printable}) {
+        fw::ThreadFeature t("Gewinde1");
+        t.faces = {gp_Pnt(4, 0, 10)};
+        t.mode = mode;
+        const auto a = std::chrono::steady_clock::now();
+        TopoDS_Shape r;
+        try { r = t.apply(body); } catch (const std::exception& e) { std::printf("Gewinde: %s\n", e.what()); }
+        const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - a).count();
+        CHECK(!r.IsNull());
+        if (r.IsNull()) continue;
+        const double v = volume(r);
+        std::printf("Bolzen M8: %.0f ms, Volumen %.1f (vorher %.1f), gueltig %d, %s\n", ms, v, v0, int(BRepCheck_Analyzer(r).IsValid()), t.info().size.name.c_str());
+        CHECK(t.info().size.name == "M8" && !t.info().internal);
+        // Gewinde nimmt Material weg, aber weniger als bis zum Kern
+        const double core = 20.0 * M_PI * (std::pow(4, 2) - std::pow(t.info().minor / 2, 2));
+        CHECK(v < v0 - 1 && v > v0 - core);
+    }
+    // Bohrung 8 mm in einem Block: Innengewinde
+    const TopoDS_Shape block = BRepPrimAPI_MakeBox(gp_Pnt(-10, -10, 0), 20, 20, 15).Shape();
+    const TopoDS_Shape holed = BRepAlgoAPI_Cut(block, BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(0, 0, -1), gp::DZ()), 4, 17).Shape()).Shape();
+    fw::ThreadFeature t("Gewinde2");
+    t.faces = {gp_Pnt(-4, 0, 7)};
+    t.family = fw::ThreadFamily::Trapezoid;
+    TopoDS_Shape r;
+    try { r = t.apply(holed); } catch (const std::exception& e) { std::printf("Gewinde: %s\n", e.what()); }
+    CHECK(!r.IsNull());
+    if (!r.IsNull()) {
+        std::printf("Mutter %s: Volumen %.1f (vorher %.1f), gueltig %d\n", t.info().size.name.c_str(), volume(r), volume(holed), int(BRepCheck_Analyzer(r).IsValid()));
+        CHECK(t.info().internal && t.info().size.name == "Tr8x1.5");
+        CHECK(volume(r) > volume(holed));
+    }
+    // Speichern
+    fw::PartDocument doc;
+    auto th = std::make_shared<fw::ThreadFeature>("Gewinde3");
+    th->faces = {gp_Pnt(1, 2, 3)}; th->family = fw::ThreadFamily::Round; th->size = "Rd20x1/8\"";
+    th->leftHand = true; th->mode = fw::ThreadFeature::Mode::Printable; th->clearance = 0.25;
+    doc.addFeature(th);
+    fw::PartDocument doc2;
+    CHECK(doc2.fromText(doc.toText()));
+    auto t2 = doc2.features().empty() ? nullptr : std::dynamic_pointer_cast<fw::ThreadFeature>(doc2.features().back());
+    CHECK(t2 && t2->faces.size() == 1 && t2->size == "Rd20x1/8\"" && t2->leftHand && t2->family == fw::ThreadFamily::Round && std::abs(t2->clearance - 0.25) < 1e-9);
 }
 
 static void testRevolve()
@@ -829,6 +885,7 @@ int main()
     testCancel();
     testSupports();
     testProfilesAndEvents();
+    testThread();
     testPlacement();
     testSplit();
     testBranchedProfile();

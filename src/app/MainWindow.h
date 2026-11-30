@@ -93,6 +93,7 @@ private:
     void cmdPattern(bool circular);
     void cmdMirror();
     void cmdShell();
+    void cmdThread();
     void cmdImport();
     void cmdExportStep();
     TopoDS_Shape readModelFile(const QString& path);

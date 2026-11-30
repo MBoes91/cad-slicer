@@ -5,6 +5,7 @@
 #include <StlAPI_Writer.hxx>
 
 #include "core/Expression.h"
+#include "core/Thread.h"
 
 #include <algorithm>
 #include <functional>
@@ -255,6 +256,11 @@ void writeModifyFeature(std::ostream& o, const FeaturePtr& f, bool embedImports)
     } else if (auto im = std::dynamic_pointer_cast<ImportFeature>(f)) {
         o << "import = " << safeName(f->name()) << ";source=" << esc(im->source()) << ";id=" << im->id();
         if (embedImports) o << ";data=" << shapeToString(im->shape());
+    } else if (auto th = std::dynamic_pointer_cast<ThreadFeature>(f)) {
+        o << "thread = " << safeName(f->name()) << ";faces=" << pointList(th->faces)
+          << ";family=" << static_cast<int>(th->family) << ";size=" << esc(th->size)
+          << ";pitch=" << th->pitch << ";len=" << th->length << ";off=" << th->offset << ";flip=" << (th->flipStart ? 1 : 0)
+          << ";left=" << (th->leftHand ? 1 : 0) << ";mode=" << static_cast<int>(th->mode) << ";c=" << th->clearance;
     } else if (auto m = std::dynamic_pointer_cast<MirrorFeature>(f)) {
         o << "mirror = " << safeName(f->name()) << ";plane=" << m->plane << ";features=" << featureList(m->sources);
     } else {
@@ -510,7 +516,7 @@ bool PartDocument::fromText(const std::string& text, std::string* error)
                 }
                 features.push_back(f);
                 featuresByName[f->name()] = f;
-            } else if (key == "hole" || key == "fillet" || key == "chamfer" || key == "pattern" || key == "mirror" || key == "shell" || key == "import") {
+            } else if (key == "hole" || key == "fillet" || key == "chamfer" || key == "pattern" || key == "mirror" || key == "shell" || key == "import" || key == "thread") {
                 const auto a = attrs(parts);
                 auto get = [&](const char* k, double def) { return a.count(k) ? num(a.at(k)) : def; };
                 auto flag = [&](const char* k) { return a.count(k) && a.at(k) == "1"; };
@@ -574,6 +580,25 @@ bool PartDocument::fromText(const std::string& text, std::string* error)
                     TopoDS_Shape shape = a.count("data") ? shapeFromString(a.at("data")) : ImportFeature::cached(id);
                     if (shape.IsNull()) throw std::invalid_argument("Importierter Koerper fehlt oder ist beschaedigt");
                     f = std::make_shared<ImportFeature>(parts.at(0), shape, a.count("source") ? unesc(a.at("source")) : "", id);
+                } else if (key == "thread") {
+                    auto th = std::make_shared<ThreadFeature>(parts.at(0));
+                    if (a.count("faces"))
+                        for (const auto& pt : split(a.at("faces"), '/')) {
+                            if (pt.empty()) continue;
+                            const auto v = split(pt, ',');
+                            if (v.size() != 3) throw std::invalid_argument("Ungueltige Flaeche");
+                            th->faces.emplace_back(num(v[0]), num(v[1]), num(v[2]));
+                        }
+                    th->family = static_cast<ThreadFamily>(std::clamp(static_cast<int>(get("family", 0)), 0, 3));
+                    th->size = a.count("size") ? unesc(a.at("size")) : std::string();
+                    th->pitch = get("pitch", 0);
+                    th->length = get("len", 0);
+                    th->offset = get("off", 0);
+                    th->flipStart = flag("flip");
+                    th->leftHand = flag("left");
+                    th->mode = static_cast<ThreadFeature::Mode>(std::clamp(static_cast<int>(get("mode", 0)), 0, 2));
+                    th->clearance = get("c", 0.15);
+                    f = th;
                 } else if (key == "shell") {
                     auto sh = std::make_shared<ShellFeature>(parts.at(0), num(need(a, "t")));
                     sh->outside = flag("outside");

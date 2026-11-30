@@ -1099,6 +1099,25 @@ void paint(Icon kind, QPainter& p)
         p.drawLine(QPointF(43, 21), QPointF(21, 43));
         break;
     }
+    case Icon::Thread: {
+        // Gewindebolzen mit Gaengen, Bernstein-Pfeil fuer die Drehrichtung
+        shadow(p, {30, 58}, 18, 5);
+        isoCylinder(p, {30, 56}, 11, 40, kBody);
+        for (int k = 0; k < 7; ++k) {
+            const double y = 22 + k * 5.2;
+            p.save();
+            p.translate(30, y);
+            p.rotate(-9);
+            p.setPen(QPen(kInk, 1.7, Qt::SolidLine, Qt::RoundCap));
+            p.setBrush(Qt::NoBrush);
+            p.drawArc(QRectF(-11, -4.5, 22, 9), 185 * 16, 170 * 16);
+            p.setPen(QPen(QColor(255, 255, 255, 170), 1.2, Qt::SolidLine, Qt::RoundCap));
+            p.drawArc(QRectF(-11, -3, 22, 9), 200 * 16, 100 * 16);
+            p.restore();
+        }
+        arcArrow(p, QRectF(10, 6, 44, 16), 200, 150, 3.6);
+        break;
+    }
     case Icon::Undo:
     case Icon::Redo: {
         p.save();

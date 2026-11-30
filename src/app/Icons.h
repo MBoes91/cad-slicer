@@ -18,7 +18,7 @@ enum class Icon {
     Rect3, RectCenter, Rect3Center, CircleTangent, Arc3, ArcTangent, PolygonOut, Split, SaveAll, Place, LayFlat,
     // Abhaengigkeiten
     Coincident, Horizontal, Vertical, Parallel, Perpendicular, Tangent, Equal, Fix, Midpoint, ShowConstraints,
-    Params, Undo, Redo
+    Params, Undo, Redo, Thread
 };
 
 QIcon makeIcon(Icon kind);

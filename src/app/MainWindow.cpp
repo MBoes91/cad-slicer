@@ -9,6 +9,7 @@
 #include "app/ToolpathPreview.h"
 #include "slicer/Settings.h"
 #include "core/PrintPlacement.h"
+#include "core/Thread.h"
 
 #include <BRepBuilderAPI_MakePolygon.hxx>
 #include <BRepPrimAPI_MakeBox.hxx>
@@ -51,6 +52,7 @@
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QLabel>
+#include <QLocale>
 #include <QGridLayout>
 #include <QMenu>
 #include <tuple>
@@ -583,6 +585,8 @@ void MainWindow::buildRibbon()
     auto* aChamfer = act("Fase", Icon::Chamfer, QKeySequence("Ctrl+Shift+K"), [this] { cmdEdgeFeature(false); });
     auto* aShell = act("Wandung", Icon::Shell, {}, [this] { cmdShell(); });
     aShell->setToolTip(QString::fromUtf8("Wandung: Körper aushöhlen, gewählte Flächen bleiben offen"));
+    auto* aThread = act("Gewinde", Icon::Thread, {}, [this] { cmdThread(); });
+    aThread->setToolTip(QString::fromUtf8("Gewinde: echtes, druckbares Gewinde auf Bolzen oder in Bohrung (metrisch, G, Trapez, Rund)"));
     auto* aRectPat = act("Rechteckig", Icon::RectPattern, QKeySequence("Ctrl+Shift+R"), [this] { cmdPattern(false); });
     auto* aCircPat = act("Rund", Icon::CircPattern, QKeySequence("Ctrl+Shift+O"), [this] { cmdPattern(true); });
     auto* aMirror = act("Spiegeln", Icon::Mirror, QKeySequence("Ctrl+Shift+M"), [this] { cmdMirror(); });
@@ -590,7 +594,7 @@ void MainWindow::buildRibbon()
     aCircPat->setToolTip("Runde Anordnung (Ctrl+Shift+O)");
     m_actHole = aHole; m_actFillet = aFillet; m_actChamfer = aChamfer;
     auto* aPrintEnv = act("3D-Druck", Icon::PrintEnv, {}, [this] { enterPrintEnvironment(); });
-    for (QAction* a : {aSketch, aExtrude, aRevolve, aHole, aFillet, aChamfer, aShell, aRectPat, aCircPat, aMirror})
+    for (QAction* a : {aSketch, aExtrude, aRevolve, aHole, aFillet, aChamfer, aShell, aThread, aRectPat, aCircPat, aMirror})
         connect(a, &QAction::triggered, this, [this, a] { m_lastCommand = a; });
     aPrintEnv->setToolTip(QString::fromUtf8("3D-Druck-Umgebung: Druckeinstellungen, Modifikatoren, Slicen, G-Code"));
 
@@ -650,8 +654,8 @@ void MainWindow::buildRibbon()
 
     m_modelActions = {aZone, aEnforce, aBlock, aSketch, aExtrude, aRevolve, aHole, aSlice, m_previewAction, aSave,
                       aSettings, aEvent, aPrintEnv, aMeasure, aUpdate, aExitPrint, aParams,
-                      aFillet, aChamfer, aShell, aRectPat, aCircPat, aMirror};
-    m_docActions = {aSketch, aExtrude, aRevolve, aHole, aFillet, aChamfer, aShell, aRectPat, aCircPat, aMirror, aPrintEnv, aMeasure, aUpdate, aHome, aFit, aPrev, aPan, aZoom, aOrbit,
+                      aFillet, aChamfer, aShell, aThread, aRectPat, aCircPat, aMirror};
+    m_docActions = {aSketch, aExtrude, aRevolve, aHole, aFillet, aChamfer, aShell, aThread, aRectPat, aCircPat, aMirror, aPrintEnv, aMeasure, aUpdate, aHome, aFit, aPrev, aPan, aZoom, aOrbit,
                     aTop, aFront, aRight, aSlice, aSave, aEvent, aZone, aEnforce, aBlock, m_previewAction};
 
     // --- Skizze (kontextuelles Register, nur im Skizzenmodus sichtbar)
@@ -839,7 +843,7 @@ void MainWindow::buildRibbon()
 
     m_modelTabPage = makeRibbonPage({makePanel("Skizze", {aSketch}),
                                      makePanel("Erstellen", {aExtrude, aRevolve}),
-                                     makePanel("Ändern", {aHole, aFillet, aChamfer, aShell}),
+                                     makePanel("Ändern", {aHole, aFillet, aChamfer, aShell, aThread}),
                                      makePanel("Muster", {aRectPat, aCircPat, aMirror})});
     m_ribbon->addTab(m_modelTabPage, "3D-Modell");
     m_ribbon->addTab(makeRibbonPage({makePanel("Messen", {aMeasure})}), QString::fromUtf8("Prüfen"));
@@ -1284,6 +1288,7 @@ void MainWindow::refreshBrowser()
         else if (f->type() == fw::FeatureType::Chamfer) icon = Icon::Chamfer;
         else if (f->type() == fw::FeatureType::Mirror) icon = Icon::Mirror;
         else if (f->type() == fw::FeatureType::Shell) icon = Icon::Shell;
+        else if (f->type() == fw::FeatureType::Thread) icon = Icon::Thread;
         else if (f->type() == fw::FeatureType::Import) icon = Icon::OpenDoc;
         else if (auto pt = std::dynamic_pointer_cast<fw::PatternFeature>(f))
             icon = pt->kind == fw::PatternFeature::Kind::Circular ? Icon::CircPattern : Icon::RectPattern;
@@ -1611,6 +1616,19 @@ void MainWindow::cmdShell()
     beginFeatureEdit(sh, true, backup);
 }
 
+void MainWindow::cmdThread()
+{
+    if (m_editFeature || m_pickingPlane) return;
+    if (m_doc.body().IsNull()) {
+        QMessageBox::information(this, "Gewinde", QString::fromUtf8("Zuerst einen Körper mit Bolzen oder Bohrung erstellen."));
+        return;
+    }
+    const std::string backup = m_doc.toText();
+    auto th = std::make_shared<fw::ThreadFeature>(m_doc.nextName("Gewinde"));
+    m_doc.addFeature(th);
+    beginFeatureEdit(th, true, backup);
+}
+
 void MainWindow::cmdPattern(bool circular)
 {
     if (m_editFeature || m_pickingPlane) return;
@@ -1817,6 +1835,96 @@ bool MainWindow::buildModifyPanel(const fw::FeaturePtr& f)
         return true;
     }
 
+    if (auto th = std::dynamic_pointer_cast<fw::ThreadFeature>(f)) {
+        m_panel->begin(makeIcon(Icon::Thread), QString::fromUtf8("Gewinde  ›  %1").arg(name));
+        auto* loc = m_panel->addSection("Position");
+        m_edgeCount = new QLabel;
+        loc->addRow("Fläche", m_edgeCount);
+        auto* fullLen = new QCheckBox(QString::fromUtf8("Ganze Länge"));
+        fullLen->setChecked(th->length <= 0);
+        loc->addRow("", fullLen);
+        auto* len = paramEdit(f, "len", th->length > 0 ? th->length : 10.0, "mm", evaluator());
+        len->setEnabled(th->length > 0);
+        loc->addRow(QString::fromUtf8("Länge"), len);
+        auto* off = paramEdit(f, "off", th->offset, "mm", evaluator());
+        loc->addRow("Versatz", off);
+        auto* flipStart = new QCheckBox(QString::fromUtf8("Am anderen Ende beginnen"));
+        flipStart->setChecked(th->flipStart);
+        loc->addRow("", flipStart);
+
+        auto* spec = m_panel->addSection("Gewinde");
+        auto* fam = new QComboBox;
+        for (int i = 0; i < 4; ++i) fam->addItem(QString::fromUtf8(fw::threadFamilyName(static_cast<fw::ThreadFamily>(i))));
+        fam->setCurrentIndex(static_cast<int>(th->family));
+        spec->addRow("Art", fam);
+        auto* sizeBox = new QComboBox;
+        auto fillSizes = [sizeBox](fw::ThreadFamily fm, const std::string& current) {
+            QSignalBlocker b(sizeBox);
+            sizeBox->clear();
+            sizeBox->addItem(QString::fromUtf8("Automatisch (nach Durchmesser)"), QString());
+            for (const auto& z : fw::threadSizes(fm)) {
+                const QString n = QString::fromStdString(z.name);
+                sizeBox->addItem(QString::fromUtf8("%1  (P %2)").arg(n).arg(QLocale(QLocale::German).toString(z.pitch, 'g', 3)), n);
+            }
+            const int i = sizeBox->findData(QString::fromStdString(current));
+            sizeBox->setCurrentIndex(i < 0 ? 0 : i);
+        };
+        fillSizes(th->family, th->size);
+        spec->addRow(QString::fromUtf8("Größe"), sizeBox);
+        auto* pitch = new QDoubleSpinBox;
+        pitch->setRange(0, 20);
+        pitch->setDecimals(3);
+        pitch->setSingleStep(0.25);
+        pitch->setSuffix(" mm");
+        pitch->setSpecialValueText("Norm");
+        pitch->setValue(th->pitch);
+        spec->addRow("Steigung", pitch);
+        auto* left = new QCheckBox("Linksgewinde");
+        left->setChecked(th->leftHand);
+        spec->addRow("", left);
+
+        auto* print = m_panel->addSection("Ausführung");
+        auto* mode = new QComboBox;
+        mode->addItem(QString::fromUtf8("Normprofil (passt zu Metallteilen)"));
+        mode->addItem(QString::fromUtf8("Druckoptimiert (45°-Flanken, beide Teile drucken)"));
+        mode->addItem(QString::fromUtf8("Nur Kernloch / Bolzen zum Schneiden"));
+        mode->setCurrentIndex(static_cast<int>(th->mode));
+        print->addRow(mode);
+        auto* clr = paramEdit(f, "c", th->clearance, "mm", evaluator());
+        clr->setToolTip(QString::fromUtf8("Spiel je Seite zum Gegenstück (gedruckt: 0,1–0,25 mm)"));
+        print->addRow(QString::fromUtf8("Spiel je Seite"), clr);
+
+        auto apply = [this, th, f, fullLen, len, off, flipStart, fam, sizeBox, pitch, left, mode, clr] {
+            len->setEnabled(!fullLen->isChecked());
+            th->length = fullLen->isChecked() ? 0.0 : len->value();
+            th->offset = off->value();
+            th->flipStart = flipStart->isChecked();
+            th->family = static_cast<fw::ThreadFamily>(fam->currentIndex());
+            th->size = sizeBox->currentData().toString().toStdString();
+            th->pitch = pitch->value();
+            th->leftHand = left->isChecked();
+            th->mode = static_cast<fw::ThreadFeature::Mode>(mode->currentIndex());
+            th->clearance = clr->value();
+            storeExpr(f, "len", len);
+            storeExpr(f, "off", off);
+            storeExpr(f, "c", clr);
+            schedulePreview();
+        };
+        connect(fam, &QComboBox::currentIndexChanged, m_panel, [fillSizes, fam, apply] {
+            fillSizes(static_cast<fw::ThreadFamily>(fam->currentIndex()), std::string());
+            apply();
+        });
+        connect(fullLen, &QCheckBox::toggled, m_panel, apply);
+        connect(flipStart, &QCheckBox::toggled, m_panel, apply);
+        connect(left, &QCheckBox::toggled, m_panel, apply);
+        connect(sizeBox, &QComboBox::currentIndexChanged, m_panel, apply);
+        connect(mode, &QComboBox::currentIndexChanged, m_panel, apply);
+        connect(pitch, &QDoubleSpinBox::valueChanged, m_panel, apply);
+        for (ValueEdit* e : {len, off, clr}) connect(e, &ValueEdit::valueEdited, m_panel, apply);
+        m_editDistance = nullptr;
+        return true;
+    }
+
     if (auto p = std::dynamic_pointer_cast<fw::PatternFeature>(f)) {
         const bool circ = p->kind == fw::PatternFeature::Kind::Circular;
         m_panel->begin(makeIcon(circ ? Icon::CircPattern : Icon::RectPattern),
@@ -1955,6 +2063,7 @@ std::vector<gp_Pnt>* MainWindow::pickPoints() const
 {
     if (auto e = std::dynamic_pointer_cast<fw::EdgeFeature>(m_editFeature)) return &e->edges;
     if (auto sh = std::dynamic_pointer_cast<fw::ShellFeature>(m_editFeature)) return &sh->faces;
+    if (auto th = std::dynamic_pointer_cast<fw::ThreadFeature>(m_editFeature)) return &th->faces;
     return nullptr;
 }
 
@@ -2050,7 +2159,8 @@ bool MainWindow::pickRegion(const Handle(AIS_InteractiveObject)& picked)
 void MainWindow::showEdgeSelection()
 {
     std::vector<gp_Pnt>* pts = pickPoints();
-    const bool faces = std::dynamic_pointer_cast<fw::ShellFeature>(m_editFeature) != nullptr;
+    const bool faces = std::dynamic_pointer_cast<fw::ShellFeature>(m_editFeature) != nullptr
+                       || std::dynamic_pointer_cast<fw::ThreadFeature>(m_editFeature) != nullptr;
     const auto& ctx = m_view->context();
     if (!pts || ctx.IsNull()) return;
     QLabel* count = m_edgeCount;
@@ -2113,11 +2223,21 @@ void MainWindow::showEdgeSelection()
 bool MainWindow::pickEdge(const Handle(AIS_InteractiveObject)& picked)
 {
     std::vector<gp_Pnt>* pts = pickPoints();
-    const bool faces = std::dynamic_pointer_cast<fw::ShellFeature>(m_editFeature) != nullptr;
+    const bool thread = std::dynamic_pointer_cast<fw::ThreadFeature>(m_editFeature) != nullptr;
+    const bool faces = thread || std::dynamic_pointer_cast<fw::ShellFeature>(m_editFeature) != nullptr;
     const auto& ctx = m_view->context();
     if (!pts || m_edgeBaseAis.IsNull() || picked != m_edgeBaseAis || !ctx->HasDetectedShape()) return false;
     const TopoDS_Shape s = ctx->DetectedShape();
     if (s.ShapeType() != (faces ? TopAbs_FACE : TopAbs_EDGE)) return false;
+    if (thread) {
+        // Gewinde: genau eine Zylinderflaeche
+        if (BRepAdaptor_Surface(TopoDS::Face(s)).GetType() != GeomAbs_Cylinder) {
+            statusBar()->showMessage(QString::fromUtf8("Bitte eine zylindrische Fläche wählen (Bolzen oder Bohrung)."), 4000);
+            return true;
+        }
+        pts->assign(1, fw::facePoint(TopoDS::Face(s)));
+        return true;
+    }
     // Bereits gewaehlt? Dann wieder entfernen
     for (auto it = pts->begin(); it != pts->end(); ++it) {
         BRepExtrema_DistShapeShape d(BRepBuilderAPI_MakeVertex(*it).Shape(), s);
@@ -2286,7 +2406,10 @@ void MainWindow::previewFeature()
     const bool ok = m_doc.recompute();
     if (!m_view->context().IsNull()) displayModel();
     auto edgeFeature = std::dynamic_pointer_cast<fw::EdgeFeature>(m_editFeature);
-    if (!ok && !(edgeFeature && edgeFeature->edges.empty() && m_doc.errorFeature() == m_editFeature)) {
+    auto threadFeature = std::dynamic_pointer_cast<fw::ThreadFeature>(m_editFeature);
+    if (threadFeature && threadFeature->faces.empty()) {
+        m_panel->setMessage(QString::fromUtf8("Zylindrische Fläche anklicken: Bolzen (Außengewinde) oder Bohrung (Innengewinde)."), false);
+    } else if (!ok && !(edgeFeature && edgeFeature->edges.empty() && m_doc.errorFeature() == m_editFeature)) {
         m_panel->setMessage(QString::fromUtf8("Fehler: %1").arg(QString::fromStdString(m_doc.errorMessage())), true);
     } else if (std::dynamic_pointer_cast<fw::ExtrudeFeature>(m_editFeature)) {
         m_panel->setMessage(QString::fromUtf8("Tipp: Pfeil im Grafikfenster ziehen, um den Abstand zu ändern."), false);
@@ -2294,6 +2417,19 @@ void MainWindow::previewFeature()
         m_panel->setMessage(QString::fromUtf8("Kanten im Grafikfenster anklicken, erneuter Klick entfernt sie."), false);
     } else if (std::dynamic_pointer_cast<fw::ShellFeature>(m_editFeature)) {
         m_panel->setMessage(QString::fromUtf8("Flächen anklicken, die offen bleiben sollen. Ohne Auswahl entsteht ein geschlossener Hohlkörper."), false);
+    } else if (threadFeature) {
+        const auto& in = threadFeature->info();
+        auto mm = [](double v) { return QLocale(QLocale::German).toString(v, 'f', 2); };
+        QString text = QString::fromUtf8("%1 %2 · Steigung %3 mm · Länge %4 mm\nGedruckt: Außen-Ø %5, Kern-Ø %6 mm")
+                           .arg(in.internal ? "Innengewinde" : QString::fromUtf8("Außengewinde"), QString::fromStdString(in.size.name),
+                                mm(in.pitch), mm(in.length), mm(in.major), mm(in.minor));
+        if (threadFeature->mode == fw::ThreadFeature::Mode::CoreOnly)
+            text = QString::fromUtf8("%1: %2 Ø %3 mm zum Nachschneiden").arg(QString::fromStdString(in.size.name),
+                       in.internal ? "Kernloch" : "Bolzen", mm(in.major));
+        if (!in.warning.empty()) text += "\n" + QString::fromStdString(in.warning);
+        else if (threadFeature->mode != fw::ThreadFeature::Mode::CoreOnly)
+            text += QString::fromUtf8("\nTipp: Gewindeachse beim Druck senkrecht stellen.");
+        m_panel->setMessage(text, !in.warning.empty());
     } else {
         m_panel->setMessage({}, false);
     }
