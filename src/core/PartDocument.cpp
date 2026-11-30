@@ -8,6 +8,7 @@
 #include "core/Thread.h"
 #include "core/Emboss.h"
 #include "core/SweepLoft.h"
+#include "core/RibDraft.h"
 #include "core/WorkFeatures.h"
 
 #include <algorithm>
@@ -284,6 +285,12 @@ void writeModifyFeature(std::ostream& o, const FeaturePtr& f, bool embedImports)
           << ";family=" << static_cast<int>(th->family) << ";size=" << esc(th->size)
           << ";pitch=" << th->pitch << ";len=" << th->length << ";off=" << th->offset << ";flip=" << (th->flipStart ? 1 : 0)
           << ";left=" << (th->leftHand ? 1 : 0) << ";mode=" << static_cast<int>(th->mode) << ";c=" << th->clearance;
+    } else if (auto rb = std::dynamic_pointer_cast<RibFeature>(f)) {
+        o << "rib = " << safeName(f->name()) << ";sketch=" << safeName(rb->sketch->name()) << ";t=" << rb->thickness
+          << ";dir=" << static_cast<int>(rb->direction);
+    } else if (auto dr = std::dynamic_pointer_cast<DraftFeature>(f)) {
+        o << "draft = " << safeName(f->name()) << ";faces=" << pointList(dr->faces) << ";ref=" << refText(dr->fixedPlane)
+          << ";a=" << dr->angle << ";flip=" << (dr->flip ? 1 : 0);
     } else if (auto sw = std::dynamic_pointer_cast<SweepFeature>(f)) {
         o << "sweep = " << safeName(f->name()) << ";sketch=" << safeName(sw->profile->name()) << ";path=" << safeName(sw->path->name())
           << ";orient=" << static_cast<int>(sw->orientation) << ";op=" << static_cast<int>(sw->op);
@@ -591,7 +598,7 @@ bool PartDocument::fromText(const std::string& text, std::string* error)
                 }
                 features.push_back(f);
                 featuresByName[f->name()] = f;
-            } else if (key == "hole" || key == "fillet" || key == "chamfer" || key == "pattern" || key == "mirror" || key == "shell" || key == "import" || key == "thread" || key == "workplane" || key == "workaxis" || key == "emboss" || key == "sweep" || key == "loft") {
+            } else if (key == "hole" || key == "fillet" || key == "chamfer" || key == "pattern" || key == "mirror" || key == "shell" || key == "import" || key == "thread" || key == "workplane" || key == "workaxis" || key == "emboss" || key == "sweep" || key == "loft" || key == "rib" || key == "draft") {
                 const auto a = attrs(parts);
                 auto get = [&](const char* k, double def) { return a.count(k) ? num(a.at(k)) : def; };
                 auto flag = [&](const char* k) { return a.count(k) && a.at(k) == "1"; };
@@ -699,6 +706,26 @@ bool PartDocument::fromText(const std::string& text, std::string* error)
                     TopoDS_Shape shape = a.count("data") ? shapeFromString(a.at("data")) : ImportFeature::cached(id);
                     if (shape.IsNull()) throw std::invalid_argument("Importierter Koerper fehlt oder ist beschaedigt");
                     f = std::make_shared<ImportFeature>(parts.at(0), shape, a.count("source") ? unesc(a.at("source")) : "", id);
+                } else if (key == "rib") {
+                    auto it = sketchesByName.find(need(a, "sketch"));
+                    if (it == sketchesByName.end()) throw std::invalid_argument("Unbekannte Skizze: " + need(a, "sketch"));
+                    auto rb = std::make_shared<RibFeature>(parts.at(0), it->second);
+                    rb->thickness = get("t", 2);
+                    rb->direction = static_cast<RibFeature::Direction>(std::clamp(static_cast<int>(get("dir", 0)), 0, 1));
+                    f = rb;
+                } else if (key == "draft") {
+                    auto dr = std::make_shared<DraftFeature>(parts.at(0));
+                    if (a.count("faces"))
+                        for (const auto& pt : split(a.at("faces"), '/')) {
+                            if (pt.empty()) continue;
+                            const auto v = split(pt, ',');
+                            if (v.size() != 3) throw std::invalid_argument("Ungueltige Flaeche");
+                            dr->faces.emplace_back(num(v[0]), num(v[1]), num(v[2]));
+                        }
+                    dr->fixedPlane = ref("ref", GeomRef::originRef(0));
+                    dr->angle = get("a", 3);
+                    dr->flip = flag("flip");
+                    f = dr;
                 } else if (key == "sweep" || key == "loft") {
                     auto sketchNamed = [&](const std::string& n) {
                         auto it = sketchesByName.find(n);

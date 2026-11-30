@@ -19,7 +19,7 @@ enum class Icon {
     // Abhaengigkeiten
     Coincident, Horizontal, Vertical, Parallel, Perpendicular, Tangent, Equal, Fix, Midpoint, ShowConstraints,
     Params, Undo, Redo, Thread, WorkPlane, WorkAxis,
-    Spline, Ellipse, Trim, Extend, Offset, SketchMirror, SketchRectPattern, SketchCircPattern, Text, Emboss, Sweep, Loft
+    Spline, Ellipse, Trim, Extend, Offset, SketchMirror, SketchRectPattern, SketchCircPattern, Text, Emboss, Sweep, Loft, Rib, Draft
 };
 
 QIcon makeIcon(Icon kind);

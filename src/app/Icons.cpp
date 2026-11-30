@@ -1146,6 +1146,31 @@ void paint(Icon kind, QPainter& p)
         dot(p, {32, 60}, 3.2);
         break;
     }
+    case Icon::Rib: {
+        // Winkel aus Boden und Wand, dreieckige Rippe (bernstein) in der Ecke
+        const Iso s{QPointF(26, 30), 1.0};
+        shadow(p, s(16, 10, -14) + QPointF(0, 6), 28, 8);
+        isoBox(p, s, 0, 0, -14, 6, 22, 34);                  // Wand
+        // Rippe: Dreieck in der Mitte der Wand, Dicke 6
+        const double y0 = 8, y1 = 14, z0 = -8, h = 18, l = 18;
+        isoBox(p, s, 6, 0, -14, 30, 22, 6);                  // Boden
+        drawFace(p, QPolygonF({s(6, y1, z0), s(6 + l, y1, z0), s(6, y1, z0 + h)}), kAmberTone.left, 1.4);
+        drawFace(p, QPolygonF({s(6, y0, z0 + h), s(6, y1, z0 + h), s(6 + l, y1, z0), s(6 + l, y0, z0)}), kAmberTone.top, 1.4);
+        break;
+    }
+    case Icon::Draft: {
+        // Quader, dessen rechte Seite nach innen geneigt ist; Zugrichtung als Pfeil, Winkel als Bogen
+        const Iso s{QPointF(28, 30), 1.0};
+        shadow(p, s(12, 12, -14) + QPointF(0, 6), 26, 8);
+        const double w = 24, d = 24, h = 26, k = 7;   // k: Rueckversatz oben
+        drawFace(p, QPolygonF({s(0, d, -14), s(w, d, -14), s(w - k, d, -14 + h), s(0, d, -14 + h)}), kBody.left, kPen);
+        drawFace(p, QPolygonF({s(w, 0, -14), s(w, d, -14), s(w - k, d, -14 + h), s(w - k, 0, -14 + h)}), kAmberTone.right, kPen);
+        drawFace(p, QPolygonF({s(0, 0, -14 + h), s(w - k, 0, -14 + h), s(w - k, d, -14 + h), s(0, d, -14 + h)}), kBody.top, kPen);
+        p.setPen(QPen(kInk, 1.0, Qt::DashLine));
+        p.drawLine(s(w, d, -14), s(w, d, -14 + h));
+        arrow(p, s(-2, -2, -4) + QPointF(-10, 6), s(-2, -2, -4) + QPointF(-10, -20), 4.5);
+        break;
+    }
     case Icon::Sweep: {
         // Rohr, das einem gebogenen Pfad folgt; Profilkreis am Anfang, Pfad gestrichelt
         QPainterPath path(QPointF(12, 58));

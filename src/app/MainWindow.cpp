@@ -12,6 +12,7 @@
 #include "core/Thread.h"
 #include "core/Emboss.h"
 #include "core/SweepLoft.h"
+#include "core/RibDraft.h"
 
 #include <BRepBuilderAPI_MakePolygon.hxx>
 #include <BRepBuilderAPI_MakeEdge.hxx>
@@ -600,6 +601,10 @@ void MainWindow::buildRibbon()
     aSweep->setToolTip(QString::fromUtf8("Sweeping: Profil entlang eines Pfades (Kurve in einer zweiten Skizze) führen"));
     auto* aLoft = act("Erhebung", Icon::Loft, {}, [this] { cmdLoft(); });
     aLoft->setToolTip(QString::fromUtf8("Erhebung: Übergang durch die Profile mehrerer Skizzen, z. B. Quadrat unten, Kreis oben"));
+    auto* aRib = act("Rippe", Icon::Rib, {}, [this] { cmdRib(); });
+    aRib->setToolTip(QString::fromUtf8("Rippe: offene Skizzenlinie mit Dicke bis zum Körper verlängern (Versteifung)"));
+    auto* aDraft = act(QString::fromUtf8("Flächen-\nverjüngung"), Icon::Draft, {}, [this] { cmdDraft(); });
+    aDraft->setToolTip(QString::fromUtf8("Flächenverjüngung (Formschräge): Seitenflächen um einen Winkel gegen die Zugrichtung neigen"));
     auto* aEmboss = act(QString::fromUtf8("Prägen"), Icon::Emboss, {}, [this] { cmdEmboss(); });
     aEmboss->setToolTip(QString::fromUtf8("Prägen: Skizzentext oder Kontur erhaben aufsetzen oder vertieft gravieren"));
     auto* aRectPat = act("Rechteckig", Icon::RectPattern, QKeySequence("Ctrl+Shift+R"), [this] { cmdPattern(false); });
@@ -627,7 +632,7 @@ void MainWindow::buildRibbon()
         aWorkAxis->setMenu(menu);
     }
     auto* aPrintEnv = act("3D-Druck", Icon::PrintEnv, {}, [this] { enterPrintEnvironment(); });
-    for (QAction* a : {aSketch, aExtrude, aRevolve, aHole, aFillet, aChamfer, aShell, aThread, aEmboss, aSweep, aLoft, aRectPat, aCircPat, aMirror, aWorkPlane, aWorkAxis})
+    for (QAction* a : {aSketch, aExtrude, aRevolve, aHole, aFillet, aChamfer, aShell, aThread, aEmboss, aSweep, aLoft, aRib, aDraft, aRectPat, aCircPat, aMirror, aWorkPlane, aWorkAxis})
         connect(a, &QAction::triggered, this, [this, a] { m_lastCommand = a; });
     aPrintEnv->setToolTip(QString::fromUtf8("3D-Druck-Umgebung: Druckeinstellungen, Modifikatoren, Slicen, G-Code"));
 
@@ -687,8 +692,8 @@ void MainWindow::buildRibbon()
 
     m_modelActions = {aZone, aEnforce, aBlock, aSketch, aExtrude, aRevolve, aHole, aSlice, m_previewAction, aSave,
                       aSettings, aEvent, aPrintEnv, aMeasure, aUpdate, aExitPrint, aParams,
-                      aFillet, aChamfer, aShell, aThread, aEmboss, aSweep, aLoft, aRectPat, aCircPat, aMirror, aWorkPlane, aWorkAxis};
-    m_docActions = {aSketch, aExtrude, aRevolve, aHole, aFillet, aChamfer, aShell, aThread, aEmboss, aSweep, aLoft, aRectPat, aCircPat, aMirror, aWorkPlane, aWorkAxis, aPrintEnv, aMeasure, aUpdate, aHome, aFit, aPrev, aPan, aZoom, aOrbit,
+                      aFillet, aChamfer, aShell, aThread, aEmboss, aSweep, aLoft, aRib, aDraft, aRectPat, aCircPat, aMirror, aWorkPlane, aWorkAxis};
+    m_docActions = {aSketch, aExtrude, aRevolve, aHole, aFillet, aChamfer, aShell, aThread, aEmboss, aSweep, aLoft, aRib, aDraft, aRectPat, aCircPat, aMirror, aWorkPlane, aWorkAxis, aPrintEnv, aMeasure, aUpdate, aHome, aFit, aPrev, aPan, aZoom, aOrbit,
                     aTop, aFront, aRight, aSlice, aSave, aEvent, aZone, aEnforce, aBlock, m_previewAction};
 
     // --- Skizze (kontextuelles Register, nur im Skizzenmodus sichtbar)
@@ -895,8 +900,8 @@ void MainWindow::buildRibbon()
     m_ribbon->addTab(m_printPage, "3D-Druck");
 
     m_modelTabPage = makeRibbonPage({makePanel("Skizze", {aSketch}),
-                                     makePanel("Erstellen", {aExtrude, aRevolve, aSweep, aLoft, aEmboss}),
-                                     makePanel("Ändern", {aHole, aFillet, aChamfer, aShell, aThread}),
+                                     makePanel("Erstellen", {aExtrude, aRevolve, aSweep, aLoft, aRib, aEmboss}),
+                                     makePanel("Ändern", {aHole, aFillet, aChamfer, aShell, aDraft, aThread}),
                                      makePanel("Arbeitselemente", {aWorkPlane, aWorkAxis}),
                                      makePanel("Muster", {aRectPat, aCircPat, aMirror})});
     m_ribbon->addTab(m_modelTabPage, "3D-Modell");
@@ -1370,6 +1375,8 @@ void MainWindow::refreshBrowser()
         else if (auto em = std::dynamic_pointer_cast<fw::EmbossFeature>(f)) { icon = Icon::Emboss; used = em->sketch; }
         else if (auto sw = std::dynamic_pointer_cast<fw::SweepFeature>(f)) { icon = Icon::Sweep; used = sw->profile; used2 = sw->path; }
         else if (auto lo = std::dynamic_pointer_cast<fw::LoftFeature>(f)) { icon = Icon::Loft; usedMore = lo->sections; }
+        else if (auto rb = std::dynamic_pointer_cast<fw::RibFeature>(f)) { icon = Icon::Rib; used = rb->sketch; }
+        else if (f->type() == fw::FeatureType::Draft) icon = Icon::Draft;
         else if (f->type() == fw::FeatureType::WorkPlane) icon = Icon::WorkPlane;
         else if (f->type() == fw::FeatureType::WorkAxis) icon = Icon::WorkAxis;
         else if (f->type() == fw::FeatureType::Import) icon = Icon::OpenDoc;
@@ -1801,6 +1808,41 @@ void MainWindow::cmdSweep()
     beginFeatureEdit(sw, true, backup);
 }
 
+void MainWindow::cmdRib()
+{
+    if (m_editFeature || m_pickingPlane) return;
+    if (m_doc.body().IsNull()) {
+        QMessageBox::information(this, "Rippe", QString::fromUtf8("Rippen brauchen einen vorhandenen Körper."));
+        return;
+    }
+    auto sk = defaultProfileSketch();
+    if (!sk || m_doc.isUsed(sk)) {
+        QMessageBox::information(this, "Rippe", QString::fromUtf8(
+            "Bitte zuerst eine Skizze mit einer offenen Linie zeichnen, z. B. quer über eine Innenecke (Skizze auf einer Ebene durch die Rippenmitte)."));
+        return;
+    }
+    const std::string backup = m_doc.toText();
+    auto rb = std::make_shared<fw::RibFeature>(m_doc.nextName("Rippe"), sk);
+    // Liegt die Skizze parallel zum Boden (z. B. von oben gezeichnet), wird die Rippe senkrecht nach unten gezogen
+    rb->direction = std::abs(sk->plane().Direction().Z()) > 0.99 ? fw::RibFeature::Direction::Perpendicular
+                                                                   : fw::RibFeature::Direction::Parallel;
+    m_doc.addFeature(rb);
+    beginFeatureEdit(rb, true, backup);
+}
+
+void MainWindow::cmdDraft()
+{
+    if (m_editFeature || m_pickingPlane) return;
+    if (m_doc.body().IsNull()) {
+        QMessageBox::information(this, QString::fromUtf8("Flächenverjüngung"), QString::fromUtf8("Zuerst einen Körper erstellen."));
+        return;
+    }
+    const std::string backup = m_doc.toText();
+    auto dr = std::make_shared<fw::DraftFeature>(m_doc.nextName(QString::fromUtf8("Flächenverjüngung").toStdString()));
+    m_doc.addFeature(dr);
+    beginFeatureEdit(dr, true, backup);
+}
+
 void MainWindow::cmdLoft()
 {
     if (m_editFeature || m_pickingPlane) return;
@@ -1997,6 +2039,86 @@ bool MainWindow::buildModifyPanel(const fw::FeaturePtr& f)
             schedulePreview();
         });
         m_editDistance = nullptr;
+        return true;
+    }
+
+    if (auto dr = std::dynamic_pointer_cast<fw::DraftFeature>(f)) {
+        m_panel->begin(makeIcon(Icon::Draft), QString::fromUtf8("Flächenverjüngung  ›  %1").arg(name));
+        auto* sec = m_panel->addSection("Flächen");
+        m_edgeCount = new QLabel;
+        sec->addRow("Gewählt", m_edgeCount);
+        auto* clear = new QPushButton("Auswahl aufheben");
+        sec->addRow("", clear);
+        auto* beh = m_panel->addSection("Zugrichtung");
+        auto* plane = new QComboBox;
+        std::vector<fw::GeomRef> refs;
+        for (int i = 0; i < 3; ++i) {
+            plane->addItem(makeIcon(Icon::WorkPlane), QString::fromUtf8(fw::originPlaneName(i)));
+            refs.push_back(fw::GeomRef::originRef(i));
+        }
+        for (const auto& o : m_doc.features()) {
+            if (o == f) break;
+            if (o->type() != fw::FeatureType::WorkPlane) continue;
+            plane->addItem(makeIcon(Icon::WorkPlane), QString::fromStdString(o->name()));
+            refs.push_back(fw::GeomRef::workRef(o));
+        }
+        for (size_t i = 0; i < refs.size(); ++i) {
+            const auto& r = refs[i];
+            if (r.kind == dr->fixedPlane.kind && r.origin == dr->fixedPlane.origin && r.work == dr->fixedPlane.work)
+                plane->setCurrentIndex(static_cast<int>(i));
+        }
+        plane->setToolTip(QString::fromUtf8("Feste Ebene: dort bleiben die Flächen stehen, ihre Normale ist die Zugrichtung"));
+        beh->addRow("Feste Ebene", plane);
+        auto* flip = new QCheckBox("Richtung umkehren");
+        flip->setChecked(dr->flip);
+        beh->addRow("", flip);
+        auto* a = paramEdit(f, "a", dr->angle, QString::fromUtf8("°"), evaluator());
+        beh->addRow("Winkel", a);
+        connect(clear, &QPushButton::clicked, m_panel, [this, dr] { dr->faces.clear(); previewFeature(); });
+        auto apply = [this, dr, f, a, plane, refs, flip] {
+            dr->angle = a->value();
+            storeExpr(f, "a", a);
+            if (plane->currentIndex() >= 0) dr->fixedPlane = refs[static_cast<size_t>(plane->currentIndex())];
+            dr->flip = flip->isChecked();
+            schedulePreview();
+        };
+        connect(a, &ValueEdit::valueEdited, m_panel, apply);
+        connect(plane, &QComboBox::currentIndexChanged, m_panel, apply);
+        connect(flip, &QCheckBox::toggled, m_panel, apply);
+        m_editDistance = a;
+        return true;
+    }
+
+    if (auto rb = std::dynamic_pointer_cast<fw::RibFeature>(f)) {
+        m_panel->begin(makeIcon(Icon::Rib), QString::fromUtf8("Rippe  ›  %1").arg(name));
+        auto* in = m_panel->addSection("Eingabegeometrie");
+        auto* profile = new QComboBox;
+        auto sks = sketches();
+        for (size_t i = 0; i < sks.size(); ++i) {
+            profile->addItem(makeIcon(Icon::Sketch), QString::fromStdString(sks[i]->name()));
+            if (sks[i] == rb->sketch) profile->setCurrentIndex(static_cast<int>(i));
+        }
+        in->addRow("Profil", profile);
+        auto* beh = m_panel->addSection("Verhalten");
+        auto* dirGroup = new QButtonGroup(m_panel);
+        beh->addRow("Richtung", PropertyPanel::choiceRow(dirGroup,
+            {{directionIcon(0), QString::fromUtf8("Parallel zur Skizzenebene (Dicke quer zur Skizze)")},
+             {directionIcon(1), QString::fromUtf8("Senkrecht zur Skizzenebene (Dicke in der Skizze)")}}, static_cast<int>(rb->direction)));
+        auto* t = paramEdit(f, "t", rb->thickness, "mm", evaluator());
+        beh->addRow("Dicke", t);
+        auto apply = [this, rb, f, t, dirGroup, profile] {
+            auto all = sketches();
+            if (profile->currentIndex() >= 0 && profile->currentIndex() < static_cast<int>(all.size()))
+                rb->sketch = all[static_cast<size_t>(profile->currentIndex())];
+            rb->thickness = t->value();
+            rb->direction = static_cast<fw::RibFeature::Direction>(dirGroup->checkedId());
+            storeExpr(f, "t", t);
+            schedulePreview();
+        };
+        connect(profile, &QComboBox::currentIndexChanged, m_panel, apply);
+        connect(t, &ValueEdit::valueEdited, m_panel, apply);
+        connect(dirGroup, &QButtonGroup::idClicked, m_panel, apply);
+        m_editDistance = t;
         return true;
     }
 
@@ -2269,6 +2391,7 @@ std::vector<gp_Pnt>* MainWindow::pickPoints() const
     if (auto e = std::dynamic_pointer_cast<fw::EdgeFeature>(m_editFeature)) return &e->edges;
     if (auto sh = std::dynamic_pointer_cast<fw::ShellFeature>(m_editFeature)) return &sh->faces;
     if (auto th = std::dynamic_pointer_cast<fw::ThreadFeature>(m_editFeature)) return &th->faces;
+    if (auto dr = std::dynamic_pointer_cast<fw::DraftFeature>(m_editFeature)) return &dr->faces;
     return nullptr;
 }
 
@@ -2369,7 +2492,8 @@ void MainWindow::showEdgeSelection()
 {
     std::vector<gp_Pnt>* pts = pickPoints();
     const bool faces = std::dynamic_pointer_cast<fw::ShellFeature>(m_editFeature) != nullptr
-                       || std::dynamic_pointer_cast<fw::ThreadFeature>(m_editFeature) != nullptr;
+                       || std::dynamic_pointer_cast<fw::ThreadFeature>(m_editFeature) != nullptr
+                       || std::dynamic_pointer_cast<fw::DraftFeature>(m_editFeature) != nullptr;
     const auto& ctx = m_view->context();
     if (!pts || ctx.IsNull()) return;
     QLabel* count = m_edgeCount;
@@ -2433,7 +2557,8 @@ bool MainWindow::pickEdge(const Handle(AIS_InteractiveObject)& picked)
 {
     std::vector<gp_Pnt>* pts = pickPoints();
     const bool thread = std::dynamic_pointer_cast<fw::ThreadFeature>(m_editFeature) != nullptr;
-    const bool faces = thread || std::dynamic_pointer_cast<fw::ShellFeature>(m_editFeature) != nullptr;
+    const bool faces = thread || std::dynamic_pointer_cast<fw::ShellFeature>(m_editFeature) != nullptr
+                       || std::dynamic_pointer_cast<fw::DraftFeature>(m_editFeature) != nullptr;
     const auto& ctx = m_view->context();
     if (!pts || m_edgeBaseAis.IsNull() || picked != m_edgeBaseAis || !ctx->HasDetectedShape()) return false;
     const TopoDS_Shape s = ctx->DetectedShape();
@@ -2749,6 +2874,10 @@ void MainWindow::previewFeature()
         m_panel->setMessage(QString::fromUtf8("Tipp: Pfeil im Grafikfenster ziehen, um den Abstand zu ändern."), false);
     } else if (std::dynamic_pointer_cast<fw::EdgeFeature>(m_editFeature)) {
         m_panel->setMessage(QString::fromUtf8("Kanten im Grafikfenster anklicken, erneuter Klick entfernt sie."), false);
+    } else if (auto dr = std::dynamic_pointer_cast<fw::DraftFeature>(m_editFeature)) {
+        m_panel->setMessage(dr->faces.empty() ? QString::fromUtf8("Seitenflächen anklicken, die geneigt werden sollen.")
+                                              : QString::fromUtf8("Weitere Flächen anklicken, erneuter Klick entfernt sie. "
+                                                                  "Zum Drucken: Neigung nach außen verhindert Überhänge."), false);
     } else if (std::dynamic_pointer_cast<fw::ShellFeature>(m_editFeature)) {
         m_panel->setMessage(QString::fromUtf8("Flächen anklicken, die offen bleiben sollen. Ohne Auswahl entsteht ein geschlossener Hohlkörper."), false);
     } else if (threadFeature) {

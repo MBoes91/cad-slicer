@@ -97,6 +97,8 @@ private:
     void cmdThread();
     void cmdEmboss();
     void cmdSweep();
+    void cmdRib();
+    void cmdDraft();
     void cmdLoft();
     // Arbeitselemente
     void cmdWorkPlane(int kind);

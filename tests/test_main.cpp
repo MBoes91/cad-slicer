@@ -9,6 +9,7 @@
 #include "core/SketchText.h"
 #include "core/Emboss.h"
 #include "core/SweepLoft.h"
+#include "core/RibDraft.h"
 #include <BRepPrimAPI_MakeCylinder.hxx>
 #include <BRepAlgoAPI_Fuse.hxx>
 #include <BRepAlgoAPI_Cut.hxx>
@@ -1006,6 +1007,73 @@ static void testSweepLoft()
     }
 }
 
+static void testRibDraft()
+{
+    // Winkel: Boden 40x20x5, Wand 5x20x40; Rippe in der Mitte (y = 10) quer ueber die Innenecke
+    fw::PartDocument doc;
+    auto s1 = std::make_shared<fw::Sketch>("Skizze1", fw::SketchPlane::XY);
+    s1->addRectangle(0, 0, 40, 20);
+    doc.addFeature(s1);
+    doc.addFeature(std::make_shared<fw::ExtrudeFeature>("Extrusion1", s1, 5.0));
+    auto s2 = std::make_shared<fw::Sketch>("Skizze2", fw::SketchPlane::XY);
+    s2->addRectangle(0, 0, 5, 20);
+    doc.addFeature(s2);
+    doc.addFeature(std::make_shared<fw::ExtrudeFeature>("Extrusion2", s2, 40.0));
+    CHECK(doc.recompute());
+    const double v0 = volume(doc.body());
+    auto rs = std::make_shared<fw::Sketch>("Skizze3", gp_Ax3(gp_Pnt(0, 10, 0), -gp::DY(), gp::DX()));
+    auto& g = rs->geometry();
+    g.addLine(g.addPoint(5, 25), g.addPoint(25, 5));
+    doc.addFeature(rs);
+    auto rib = std::make_shared<fw::RibFeature>("Rippe1", rs);
+    doc.addFeature(rib);
+    CHECK(doc.recompute());
+    std::printf("Rippe: %s, +%.1f (erwartet 400)\n", doc.errorMessage().c_str(), volume(doc.body()) - v0);
+    CHECK(std::abs(volume(doc.body()) - v0 - 400) < 1.0);
+
+    // Rippe senkrecht zur Skizze: Linie in 20 mm Hoehe ueber dem Boden, nach unten bis zum Boden
+    fw::PartDocument d2;
+    auto b1 = std::make_shared<fw::Sketch>("Skizze1", fw::SketchPlane::XY);
+    b1->addRectangle(0, 0, 40, 40);
+    d2.addFeature(b1);
+    d2.addFeature(std::make_shared<fw::ExtrudeFeature>("Extrusion1", b1, 3.0));
+    auto b2 = std::make_shared<fw::Sketch>("Skizze2", fw::SketchPlane::XY, 20.0);
+    b2->geometry().addLine(b2->geometry().addPoint(5, 20), b2->geometry().addPoint(35, 20));
+    d2.addFeature(b2);
+    auto rib2 = std::make_shared<fw::RibFeature>("Rippe1", b2);
+    rib2->direction = fw::RibFeature::Direction::Perpendicular;
+    d2.addFeature(rib2);
+    CHECK(d2.recompute());
+    const double add = volume(d2.body()) - 40.0 * 40 * 3;
+    std::printf("Rippe senkrecht: %s, +%.1f (erwartet 1020..1080)\n", d2.errorMessage().c_str(), add);
+    CHECK(add > 1015 && add < 1080);
+
+    // Formschraege: Wuerfel 20, rechte Seite um 5 Grad gegen die Zugrichtung +Z geneigt
+    fw::PartDocument d3;
+    auto c1 = std::make_shared<fw::Sketch>("Skizze1", fw::SketchPlane::XY);
+    c1->addRectangle(0, 0, 20, 20);
+    d3.addFeature(c1);
+    d3.addFeature(std::make_shared<fw::ExtrudeFeature>("Extrusion1", c1, 20.0));
+    auto dr = std::make_shared<fw::DraftFeature>("Verjuengung1");
+    dr->faces = {gp_Pnt(20, 10, 10)};
+    dr->angle = 5;
+    d3.addFeature(dr);
+    CHECK(d3.recompute());
+    const double dv = std::abs(volume(d3.body()) - 8000);
+    std::printf("Formschraege: %s, Volumen-Aenderung %.1f (erwartet 350)\n", d3.errorMessage().c_str(), dv);
+    CHECK(std::abs(dv - 0.5 * 20 * 20 * std::tan(5 * M_PI / 180) * 20) < 2);
+
+    for (fw::PartDocument* pd : {&doc, &d2, &d3}) {
+        const std::string text = pd->toText();
+        fw::PartDocument copy;
+        std::string err;
+        CHECK(copy.fromText(text, &err));
+        CHECK(copy.toText() == text);
+        CHECK(copy.recompute());
+        CHECK(std::abs(volume(copy.body()) - volume(pd->body())) < 1e-3 * volume(pd->body()));
+    }
+}
+
 static void testWorkFeatures()
 {
     using fw::GeomRef;
@@ -1241,6 +1309,7 @@ int main()
     testSketchTools();
     testEmboss();
     testSweepLoft();
+    testRibDraft();
     testWorkFeatures();
     testThread();
     testPlacement();
