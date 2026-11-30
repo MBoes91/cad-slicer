@@ -19,7 +19,8 @@ public:
     void setFan(int percent);
     void moveZ(double z);
     void travel(double x, double y);
-    void extrudeTo(double x, double y, double speedMmS, double layerHeight);
+    void extrudeTo(double x, double y, double speedMmS, double layerHeight, double flowScale = 1.0);
+    int fan() const { return m_fan; }
     void retract();
     void unretract();
     void heightEvent(const HeightEvent& e);
@@ -41,6 +42,7 @@ private:
     double m_x = 0, m_y = 0, m_z = 0, m_e = 0;
     double m_seconds = 0;
     bool m_retracted = false;
+    int m_fan = 0;
 };
 
 } // namespace fw

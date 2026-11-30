@@ -169,6 +169,62 @@ Paths outerOnly(const Paths& in)
     return out;
 }
 
+bool insideRegion(const Paths& region, const Vec2& v)
+{
+    const IntPoint pt(std::llround(v.x * kScale), std::llround(v.y * kScale));
+    int count = 0;
+    for (const auto& p : region)
+        if (ClipperLib::PointInPolygon(pt, p) != 0) ++count;
+    return count % 2 == 1;
+}
+
+// Zerlegt eine Flaeche in zusammenhaengende Inseln (Aussenkontur mit ihren Loechern).
+std::vector<Paths> islands(const Paths& area)
+{
+    std::vector<Paths> out;
+    ClipperLib::Clipper c;
+    c.AddPaths(area, ClipperLib::ptSubject, true);
+    ClipperLib::PolyTree tree;
+    c.Execute(ClipperLib::ctUnion, tree, ClipperLib::pftNonZero, ClipperLib::pftNonZero);
+    std::vector<const ClipperLib::PolyNode*> stack;
+    for (const auto* child : tree.Childs) stack.push_back(child);
+    while (!stack.empty()) {
+        const auto* node = stack.back();
+        stack.pop_back();
+        Paths island{node->Contour};
+        for (const auto* hole : node->Childs) {
+            island.push_back(hole->Contour);
+            for (const auto* inner : hole->Childs) stack.push_back(inner);
+        }
+        out.push_back(std::move(island));
+    }
+    return out;
+}
+
+// Richtung fuer eine Bruecke: die Linien sollen moeglichst an beiden Enden aufliegen
+// und dabei moeglichst kurz sein.
+double bridgeAngle(const Paths& island, const Paths& support, double w)
+{
+    double bestAngle = 0, bestScore = -1, bestLen = 1e300;
+    for (int k = 0; k < 12; ++k) {
+        const double a = k * 15.0;
+        const auto lines = lineFill(island, 2 * w, a);
+        if (lines.empty()) continue;
+        double total = 0, anchored = 0;
+        for (const auto& l : lines) {
+            const double len = std::sqrt(dist2(l.front(), l.back()));
+            total += len;
+            if (insideRegion(support, l.front()) && insideRegion(support, l.back())) anchored += len;
+        }
+        const double score = anchored / total;
+        const double meanLen = total / static_cast<double>(lines.size());
+        if (score > bestScore + 0.02 || (std::abs(score - bestScore) <= 0.02 && meanLen < bestLen)) {
+            bestScore = score; bestLen = meanLen; bestAngle = a;
+        }
+    }
+    return bestAngle;
+}
+
 void addLoops(std::vector<ToolPath>& out, const Paths& paths, PathType type)
 {
     for (const auto& p : paths)
@@ -375,6 +431,26 @@ SliceResult slice(const TopoDS_Shape& bodyIn, const PrinterProfile& pp, const Pr
             Paths sparse = boolean(inner[i], solid, ClipperLib::ctDifference);
             const double angle = pp.infillAngle + ((i % 2 == 0) ? 0.0 : 90.0);
 
+            // Bruecken: massive Flaechen ueber Luft (nicht von der Schicht darunter getragen)
+            if (pp.bridgeDetect && i > 0 && !solid.empty()) {
+                Paths air = boolean(region[i], region[i - 1], ClipperLib::ctDifference);
+                air = offset(offset(air, -w), w); // schmale Kantenreste ignorieren
+                if (!air.empty()) {
+                    // Etwas in die Auflage hinein verlaengern, damit die Faeden verankert sind
+                    const Paths area = boolean(solid, offset(air, 2 * w), ClipperLib::ctIntersection);
+                    Paths used;
+                    for (auto& isl : islands(area)) {
+                        double a = 0;
+                        for (const auto& p : isl) a += ClipperLib::Area(p);
+                        if (std::abs(a) / (kScale * kScale) < 4.0) continue;
+                        const double ang = bridgeAngle(isl, region[i - 1], w);
+                        for (auto& l : lineFill(isl, w, ang))
+                            L.paths.push_back({PathType::Bridge, std::move(l), false});
+                        used.insert(used.end(), isl.begin(), isl.end());
+                    }
+                    if (!used.empty()) solid = boolean(solid, used, ClipperLib::ctDifference);
+                }
+            }
             for (auto& l : lineFill(solid, w, angle))
                 L.paths.push_back({PathType::Solid, std::move(l), false});
             auto fillSparse = [&](const Paths& area, double density, int pattern) {
@@ -458,8 +534,8 @@ SliceResult slice(const TopoDS_Shape& bodyIn, const PrinterProfile& pp, const Pr
             std::vector<ToolPath> ordered;
             Vec2 pos{g.x(), g.y()};
             const std::vector<PathType> order = pp.outerWallFirst
-                ? std::vector<PathType>{PathType::Skirt, PathType::Brim, PathType::OuterWall, PathType::InnerWall, PathType::Solid, PathType::Infill, PathType::Support}
-                : std::vector<PathType>{PathType::Skirt, PathType::Brim, PathType::InnerWall, PathType::OuterWall, PathType::Solid, PathType::Infill, PathType::Support};
+                ? std::vector<PathType>{PathType::Skirt, PathType::Brim, PathType::OuterWall, PathType::InnerWall, PathType::Bridge, PathType::Solid, PathType::Infill, PathType::Support}
+                : std::vector<PathType>{PathType::Skirt, PathType::Brim, PathType::InnerWall, PathType::OuterWall, PathType::Bridge, PathType::Solid, PathType::Infill, PathType::Support};
             const bool rear = static_cast<SeamPosition>(pp.seamPosition) == SeamPosition::Rear;
             for (PathType t : order) {
                 const bool isWall = t == PathType::OuterWall || t == PathType::InnerWall;
@@ -490,10 +566,18 @@ SliceResult slice(const TopoDS_Shape& bodyIn, const PrinterProfile& pp, const Pr
 
             PathType current = PathType::Infill;
             bool firstPath = true;
+            int restoreFan = -1;
             for (const auto& tp : L.paths) {
                 if (firstPath || tp.type != current) {
-                    static const char* names[] = {"SKIRT", "WALL-OUTER", "WALL-INNER", "SKIN", "FILL", "SKIRT", "SUPPORT"};
+                    static const char* names[] = {"SKIRT", "WALL-OUTER", "WALL-INNER", "SKIN", "FILL", "SKIRT", "SUPPORT", "BRIDGE"};
                     g.comment(std::string("TYPE:") + names[static_cast<int>(tp.type)]);
+                    if (tp.type == PathType::Bridge && g.fan() != pp.bridgeFan) {
+                        restoreFan = g.fan();
+                        g.setFan(pp.bridgeFan);
+                    } else if (tp.type != PathType::Bridge && restoreFan >= 0) {
+                        g.setFan(restoreFan);
+                        restoreFan = -1;
+                    }
                     current = tp.type;
                     firstPath = false;
                 }
@@ -505,15 +589,18 @@ SliceResult slice(const TopoDS_Shape& bodyIn, const PrinterProfile& pp, const Pr
                 case PathType::Skirt: case PathType::Brim: speed = pp.firstLayerSpeed; break;
                 case PathType::Infill: speed = pp.printSpeed; break;
                 case PathType::Support: speed = pp.supportSpeed; break;
+                case PathType::Bridge: speed = pp.bridgeSpeed; break;
                 }
                 if (i == 0) speed = std::min(speed, pp.firstLayerSpeed);
+                const double flow = tp.type == PathType::Bridge ? pp.bridgeFlowPercent / 100.0 : 1.0;
 
                 g.travel(tp.points.front().x, tp.points.front().y);
                 for (size_t k = 1; k < tp.points.size(); ++k)
-                    g.extrudeTo(tp.points[k].x, tp.points[k].y, speed, L.height);
+                    g.extrudeTo(tp.points[k].x, tp.points[k].y, speed, L.height, flow);
                 if (tp.closed)
-                    g.extrudeTo(tp.points.front().x, tp.points.front().y, speed, L.height);
+                    g.extrudeTo(tp.points.front().x, tp.points.front().y, speed, L.height, flow);
             }
+            if (restoreFan >= 0) g.setFan(restoreFan);
         }
         g.endGcode();
 

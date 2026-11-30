@@ -169,6 +169,15 @@ const std::vector<SettingDef>& settingDefs()
         D("support_min_area", "Stützen", "Kleinste Stützfläche", &P::supportMinArea, 0, 50, "mm²", true,
           "Kleinere Überhangflächen werden nicht gestützt."),
 
+        B("bridge_detect", "Brücken", "Brücken erkennen", &P::bridgeDetect, false,
+          "Flächen, die über Luft gespannt sind, werden in einem Zug von Auflage zu Auflage gedruckt: "
+          "eigene Richtung, langsamer, mit voller Kühlung. Das gibt saubere Unterseiten ohne Stützen."),
+        D("bridge_speed", "Brücken", "Geschwindigkeit Brücken", &P::bridgeSpeed, 5, 100, "mm/s", false,
+          "Langsam genug, dass der Faden abkühlt, bevor er durchhängt. Üblich: 20 bis 30 mm/s."),
+        I("bridge_fan", "Brücken", "Lüfter bei Brücken", &P::bridgeFan, 0, 100, "%", true),
+        D("bridge_flow", "Brücken", "Fluss bei Brücken", &P::bridgeFlowPercent, 50, 150, "%", true,
+          "Etwas weniger Material spannt die Fäden straffer."),
+
         I("skirt_loops", "Haftung", "Skirt-Linien", &P::skirtLoops, 0, 20, "", false,
           "Linien um das Teil herum, um die Düse vorzufüllen."),
         D("skirt_distance", "Haftung", "Skirt-Abstand", &P::skirtDistance, 0, 50, "mm"),

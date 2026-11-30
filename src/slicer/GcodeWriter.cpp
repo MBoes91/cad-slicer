@@ -97,6 +97,7 @@ void GcodeWriter::heightEvent(const HeightEvent& e)
 
 void GcodeWriter::setFan(int percent)
 {
+    m_fan = percent;
     const int pwm = static_cast<int>(std::lround(255.0 * percent / 100.0));
     if (pwm <= 0) m_out << "M107\n";
     else m_out << "M106 S" << pwm << '\n';
@@ -145,7 +146,7 @@ void GcodeWriter::unretract()
     m_retracted = false;
 }
 
-void GcodeWriter::extrudeTo(double x, double y, double speedMmS, double layerHeight)
+void GcodeWriter::extrudeTo(double x, double y, double speedMmS, double layerHeight, double flowScale)
 {
     unretract();
     const double d = std::hypot(x - m_x, y - m_y);
@@ -154,7 +155,7 @@ void GcodeWriter::extrudeTo(double x, double y, double speedMmS, double layerHei
     // Querschnitt als Rechteck mit Halbkreisen (wie Slic3r/Prusa)
     const double w = m_p.lineWidth, h = layerHeight;
     const double area = (w - h) * h + M_PI * h * h / 4.0;
-    m_e += d * area / filamentArea * m_p.flowPercent / 100.0;
+    m_e += d * area / filamentArea * m_p.flowPercent / 100.0 * flowScale;
     m_out << "G1 F" << std::setprecision(0) << speedMmS * 60
           << std::setprecision(3) << " X" << x << " Y" << y
           << " E" << std::setprecision(5) << m_e << '\n';

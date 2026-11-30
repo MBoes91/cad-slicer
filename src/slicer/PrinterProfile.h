@@ -125,6 +125,12 @@ struct PrinterProfile {
     double supportSpeed = 50.0;
     double supportMinArea = 1.0;       // mm2
 
+    // Bruecken (Flaechen ueber Luft, nur an den Enden aufliegend)
+    bool bridgeDetect = true;
+    double bridgeSpeed = 25.0;         // mm/s
+    int bridgeFan = 100;               // %
+    double bridgeFlowPercent = 95.0;   // % des normalen Flusses
+
     // Pause / Filamentwechsel
     double pauseParkX = 0.0, pauseParkY = 200.0, pauseLiftZ = 10.0;
 

@@ -1078,6 +1078,40 @@ static void testRibDraft()
     }
 }
 
+static void testBridges()
+{
+    // Tisch: zwei Pfeiler, darueber eine Platte; die Luecke wird ueberbrueckt (Richtung X)
+    TopoDS_Shape body = BRepAlgoAPI_Fuse(BRepPrimAPI_MakeBox(gp_Pnt(0, 0, 0), 10, 20, 10).Shape(),
+                                         BRepPrimAPI_MakeBox(gp_Pnt(50, 0, 0), 10, 20, 10).Shape()).Shape();
+    body = BRepAlgoAPI_Fuse(body, BRepPrimAPI_MakeBox(gp_Pnt(0, 0, 10), 60, 20, 4).Shape()).Shape();
+    fw::PrinterProfile pp;
+    pp.skirtLoops = 0;
+    const auto r = fw::slice(body, pp);
+    CHECK(r.ok);
+    int bridgeLayers = 0, alongX = 0, across = 0;
+    for (const auto& L : r.layers) {
+        bool has = false;
+        for (const auto& tp : L.paths) {
+            if (tp.type != fw::PathType::Bridge) continue;
+            has = true;
+            const double dx = std::abs(tp.points.back().x - tp.points.front().x), dy = std::abs(tp.points.back().y - tp.points.front().y);
+            (dx > dy ? alongX : across)++;
+        }
+        if (has) { ++bridgeLayers; CHECK(std::abs(L.z - L.height - 10.0) < 1e-6); }
+    }
+    std::printf("Bruecken: %d Schicht(en), %d Linien in X, %d quer\n", bridgeLayers, alongX, across);
+    CHECK(bridgeLayers == 1);
+    CHECK(alongX > 20 && across == 0);
+    CHECK(r.gcode.find(";TYPE:BRIDGE") != std::string::npos);
+    pp.bridgeDetect = false;
+    const auto r2 = fw::slice(body, pp);
+    CHECK(r2.ok && r2.gcode.find(";TYPE:BRIDGE") == std::string::npos);
+    // Einstellungen werden gespeichert
+    fw::PrinterProfile q;
+    pp.bridgeSpeed = 18;
+    CHECK(fw::deserializeProfile(fw::serializeProfile(pp), q) && !q.bridgeDetect && q.bridgeSpeed == 18);
+}
+
 static void testArrange()
 {
     // Vier Quader 60x40x10, einer 150x30x5 (laenger als die halbe Breite), einer zu gross
@@ -1405,6 +1439,7 @@ int main()
     testRibDraft();
     testMeasure();
     testArrange();
+    testBridges();
     testWorkFeatures();
     testThread();
     testPlacement();

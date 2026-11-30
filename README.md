@@ -53,6 +53,7 @@ Technik: C++17, Qt 6 (Oberfläche), OpenCascade (CAD-Kernel), Clipper (2D-Polygo
 - Höhen-Ereignisse: Pause (Kopf parken, M0), Filamentwechsel (M600), Düsen-/Betttemperatur, Lüfter,
   Geschwindigkeit, Fluss oder eigener G-Code ab einer Höhe; direkt aus der Schichtvorschau einfügbar
 - Automatische Stützen (überall oder nur vom Druckbett) mit Überhangwinkel, Dichte und Abständen
+- Brücken erkennen: Flächen über Luft werden in einem Zug von Auflage zu Auflage gedruckt (Richtung automatisch, eigene Geschwindigkeit, Lüfter und Fluss), in der Vorschau blau
 - Druck-Modifikatoren (Quader/Zylinder, im Bauteil gespeichert): Infill-Zonen mit eigener Dichte, Stützen erzwingen, Stützen sperren
 - Zu große Bauteile für den Druck teilen (3D-Druck › Teilen): Schnitte automatisch nach Bauraum oder von Hand, Verbindung mit Passstiften (auch als Druckteil), Zapfen, Schwalbenschwanz oder Schraube mit Mutterfalle; Explosionsansicht, jedes Teil einzeln slicen oder alle Teile auf einmal als G-Code speichern
 - Mehrere Teile auf einem Bett: Die geteilten Teile (samt Passstiften) werden automatisch angeordnet, bei Bedarf um 90° gedreht und auf möglichst wenige Betten verteilt. In der Teileauswahl "Alle auf einem Bett" bzw. "Bett 1 von 2" wählen und wie gewohnt slicen; "Alle Teile speichern" fragt, ob nach Betten oder einzeln gespeichert wird
