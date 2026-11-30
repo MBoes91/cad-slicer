@@ -49,6 +49,7 @@ add_library(formwerk_core STATIC
   src/core/SketchOps.cpp
   src/core/SketchText.cpp
   src/core/Emboss.cpp
+  src/core/SweepLoft.cpp
   src/core/ImportFeature.cpp
   src/core/Split.cpp
   src/core/PrintPlacement.cpp)

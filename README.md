@@ -60,6 +60,7 @@ Technik: C++17, Qt 6 (Oberfläche), OpenCascade (CAD-Kernel), Clipper (2D-Polygo
 - Arbeitselemente (3D-Modell › Arbeitselemente): Arbeitsebenen (Versatz von Ebene/Fläche, Winkel um Achse oder Kante, Mittelebene) und Arbeitsachsen (durch Zylinder, Kante oder als Schnitt zweier Ebenen); Skizzen auf Arbeitsebenen folgen deren Lage, Spiegeln an Arbeitsebenen, runde Muster um Arbeitsachsen
 - Skizzenwerkzeuge: Spline (offen/geschlossen), Ellipse (unter Kreis), Stutzen (X), Dehnen, Versatz (O, ganze Kontur, Seite per Maus), Spiegeln an einer Linie, rechteckiges und rundes Muster; Mehrfachauswahl mit Strg+Klick oder Rahmen
 - Text und Prägen: Skizzentext (T) mit Schrift, Versalhöhe, Drehung, fett/kursiv und Ausrichtung; „Prägen“ setzt ihn erhaben auf, graviert ihn vertieft oder beides ab der Skizzenebene (Richtung automatisch). Text innerhalb einer Kontur wird beim Extrudieren ausgespart (Schablone)
+- Sweeping (Profil entlang eines Pfades aus einer zweiten Skizze, Ausrichtung „Pfad folgen“ oder „parallel“) und Erhebung (Übergang durch mehrere Querschnitte, glatt oder gerade, auch als geschlossener Ring)
 - Skizze: Erstellungsarten wie in Inventor (Rechteck zwei/drei Punkte und vom Mittelpunkt, Kreis tangential, Bogen drei Punkte/tangential, Polygon ein-/umschrieben), Bemaßung hängt an der Maus, Profilbereiche bei verzweigten Skizzen anklickbar
 - Brim, Gitter- oder Linien-Füllung, Z-Naht hinten, eigene Temperaturen für die erste Schicht
 - Schätzung von Druckzeit, Filamentlänge, Gewicht und Kosten

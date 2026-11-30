@@ -6,6 +6,7 @@
 #include <gp_Ax3.hxx>
 #include <gp_Pnt.hxx>
 #include <TopoDS_Face.hxx>
+#include <TopoDS_Wire.hxx>
 #include <vector>
 
 namespace fw {
@@ -70,6 +71,9 @@ public:
 
     // Kanten der Skizze zur Anzeige im 3D-Fenster.
     TopoDS_Shape wireframe() const;
+
+    // Pfad fuer Sweeping: zusammenhaengende Kurvenkette (laengste, falls mehrere). Wirft, wenn keine Kurve da ist.
+    TopoDS_Wire pathWire() const;
 
     // Glyphenflaechen aller Skizzentexte (Null, wenn die Skizze keinen Text hat)
     TopoDS_Shape textProfile() const;

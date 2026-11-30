@@ -37,6 +37,8 @@
 #include <gp_Circ.hxx>
 #include <gp_Pln.hxx>
 #include <ElSLib.hxx>
+#include <ShapeAnalysis_FreeBounds.hxx>
+#include <TopTools_HSequenceOfShape.hxx>
 
 #include <algorithm>
 #include <cmath>
@@ -514,6 +516,28 @@ TopoDS_Shape Sketch::simpleProfile() const
     ShapeUpgrade_UnifySameDomain unify(result, true, true, true);
     unify.Build();
     return unify.Shape();
+}
+
+TopoDS_Wire Sketch::pathWire() const
+{
+    const gp_Ax3 ax = plane();
+    Handle(TopTools_HSequenceOfShape) edges = new TopTools_HSequenceOfShape;
+    for (const auto& e : m_geo.entities) {
+        if (e.construction || e.type == SkType::Text) continue;
+        try { edges->Append(makeEdge(ax, m_geo, e)); } catch (...) {}
+    }
+    if (edges->IsEmpty()) throw std::runtime_error("Pfadskizze enthaelt keine Kurve");
+    Handle(TopTools_HSequenceOfShape) wires;
+    ShapeAnalysis_FreeBounds::ConnectEdgesToWires(edges, 1e-6, false, wires);
+    TopoDS_Wire best;
+    double bestLen = -1;
+    for (int i = 1; i <= wires->Length(); ++i) {
+        GProp_GProps g;
+        BRepGProp::LinearProperties(wires->Value(i), g);
+        if (g.Mass() > bestLen) { bestLen = g.Mass(); best = TopoDS::Wire(wires->Value(i)); }
+    }
+    if (best.IsNull()) throw std::runtime_error("Pfad konnte nicht gebildet werden");
+    return best;
 }
 
 TopoDS_Shape Sketch::wireframe() const

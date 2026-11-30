@@ -8,6 +8,7 @@
 #include "core/SketchOps.h"
 #include "core/SketchText.h"
 #include "core/Emboss.h"
+#include "core/SweepLoft.h"
 #include <BRepPrimAPI_MakeCylinder.hxx>
 #include <BRepAlgoAPI_Fuse.hxx>
 #include <BRepAlgoAPI_Cut.hxx>
@@ -949,6 +950,62 @@ static void testEmboss()
     CHECK(std::abs(volume(copy.body()) - (plate - area)) < 0.5);
 }
 
+static void testSweepLoft()
+{
+    // Sweeping: Kreis r=2 auf XY entlang eines Pfades in XZ (20 mm hoch, Bogen r=10, 15 mm waagerecht)
+    fw::PartDocument doc;
+    auto prof = std::make_shared<fw::Sketch>("Skizze1", fw::SketchPlane::XY);
+    prof->addCircle(0, 0, 2);
+    doc.addFeature(prof);
+    auto path = std::make_shared<fw::Sketch>("Skizze2", fw::SketchPlane::XZ);
+    auto& g = path->geometry();
+    // XZ-Skizze: Skizzen-X = Welt-X, Skizzen-Y = Welt-Z
+    const int a = g.addPoint(0, 0), b = g.addPoint(0, 20), c = g.addPoint(10, 20), d = g.addPoint(10, 30), e = g.addPoint(25, 30);
+    g.addLine(a, b);
+    g.addArc(c, d, b);   // Viertelbogen um (10, 20) von (10, 30) nach (0, 20)
+    g.addLine(d, e);
+    doc.addFeature(path);
+    auto sw = std::make_shared<fw::SweepFeature>("Sweeping1", prof, path);
+    doc.addFeature(sw);
+    CHECK(doc.recompute());
+    std::printf("Sweeping: %s\n", doc.errorMessage().c_str());
+    const double len = 20 + M_PI * 10 / 2 + 15;
+    std::printf("Sweeping Volumen %.2f (erwartet %.2f)\n", volume(doc.body()), M_PI * 4 * len);
+    CHECK(std::abs(volume(doc.body()) - M_PI * 4 * len) < 0.01 * M_PI * 4 * len);
+    CHECK(BRepCheck_Analyzer(doc.body()).IsValid());
+
+    // Erhebung: Quadrat 20x20 unten, Kreis r=8 in 30 mm Hoehe
+    fw::PartDocument d2;
+    auto s1 = std::make_shared<fw::Sketch>("Skizze1", fw::SketchPlane::XY);
+    s1->addRectangle(-10, -10, 20, 20);
+    auto s2 = std::make_shared<fw::Sketch>("Skizze2", fw::SketchPlane::XY, 30.0);
+    s2->addCircle(0, 0, 8);
+    d2.addFeature(s1);
+    d2.addFeature(s2);
+    auto lo = std::make_shared<fw::LoftFeature>("Erhebung1");
+    lo->sections = {s1, s2};
+    lo->ruled = true;
+    d2.addFeature(lo);
+    CHECK(d2.recompute());
+    std::printf("Erhebung: %s, Volumen %.1f\n", d2.errorMessage().c_str(), volume(d2.body()));
+    const double vr = volume(d2.body());
+    CHECK(vr > M_PI * 64 * 30 && vr < 400.0 * 30);
+    lo->ruled = false;
+    CHECK(d2.recompute());
+    CHECK(BRepCheck_Analyzer(d2.body()).IsValid());
+
+    // Datei
+    for (fw::PartDocument* pd : {&doc, &d2}) {
+        const std::string text = pd->toText();
+        fw::PartDocument copy;
+        std::string err;
+        CHECK(copy.fromText(text, &err));
+        CHECK(copy.toText() == text);
+        CHECK(copy.recompute());
+        CHECK(std::abs(volume(copy.body()) - volume(pd->body())) < 1e-3 * volume(pd->body()));
+    }
+}
+
 static void testWorkFeatures()
 {
     using fw::GeomRef;
@@ -1183,6 +1240,7 @@ int main()
     testProfilesAndEvents();
     testSketchTools();
     testEmboss();
+    testSweepLoft();
     testWorkFeatures();
     testThread();
     testPlacement();

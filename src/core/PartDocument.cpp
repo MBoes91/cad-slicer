@@ -7,6 +7,7 @@
 #include "core/Expression.h"
 #include "core/Thread.h"
 #include "core/Emboss.h"
+#include "core/SweepLoft.h"
 #include "core/WorkFeatures.h"
 
 #include <algorithm>
@@ -283,6 +284,14 @@ void writeModifyFeature(std::ostream& o, const FeaturePtr& f, bool embedImports)
           << ";family=" << static_cast<int>(th->family) << ";size=" << esc(th->size)
           << ";pitch=" << th->pitch << ";len=" << th->length << ";off=" << th->offset << ";flip=" << (th->flipStart ? 1 : 0)
           << ";left=" << (th->leftHand ? 1 : 0) << ";mode=" << static_cast<int>(th->mode) << ";c=" << th->clearance;
+    } else if (auto sw = std::dynamic_pointer_cast<SweepFeature>(f)) {
+        o << "sweep = " << safeName(f->name()) << ";sketch=" << safeName(sw->profile->name()) << ";path=" << safeName(sw->path->name())
+          << ";orient=" << static_cast<int>(sw->orientation) << ";op=" << static_cast<int>(sw->op);
+        if (!sw->picks.empty()) o << ";regions=" << pointList(sw->picks);
+    } else if (auto lo = std::dynamic_pointer_cast<LoftFeature>(f)) {
+        o << "loft = " << safeName(f->name()) << ";sections=";
+        for (size_t i = 0; i < lo->sections.size(); ++i) o << (i ? "/" : "") << safeName(lo->sections[i]->name());
+        o << ";ruled=" << (lo->ruled ? 1 : 0) << ";closed=" << (lo->closed ? 1 : 0) << ";op=" << static_cast<int>(lo->op);
     } else if (auto em = std::dynamic_pointer_cast<EmbossFeature>(f)) {
         o << "emboss = " << safeName(f->name()) << ";sketch=" << safeName(em->sketch->name())
           << ";mode=" << static_cast<int>(em->mode) << ";flip=" << (em->flip ? 1 : 0);
@@ -582,7 +591,7 @@ bool PartDocument::fromText(const std::string& text, std::string* error)
                 }
                 features.push_back(f);
                 featuresByName[f->name()] = f;
-            } else if (key == "hole" || key == "fillet" || key == "chamfer" || key == "pattern" || key == "mirror" || key == "shell" || key == "import" || key == "thread" || key == "workplane" || key == "workaxis" || key == "emboss") {
+            } else if (key == "hole" || key == "fillet" || key == "chamfer" || key == "pattern" || key == "mirror" || key == "shell" || key == "import" || key == "thread" || key == "workplane" || key == "workaxis" || key == "emboss" || key == "sweep" || key == "loft") {
                 const auto a = attrs(parts);
                 auto get = [&](const char* k, double def) { return a.count(k) ? num(a.at(k)) : def; };
                 auto flag = [&](const char* k) { return a.count(k) && a.at(k) == "1"; };
@@ -690,6 +699,34 @@ bool PartDocument::fromText(const std::string& text, std::string* error)
                     TopoDS_Shape shape = a.count("data") ? shapeFromString(a.at("data")) : ImportFeature::cached(id);
                     if (shape.IsNull()) throw std::invalid_argument("Importierter Koerper fehlt oder ist beschaedigt");
                     f = std::make_shared<ImportFeature>(parts.at(0), shape, a.count("source") ? unesc(a.at("source")) : "", id);
+                } else if (key == "sweep" || key == "loft") {
+                    auto sketchNamed = [&](const std::string& n) {
+                        auto it = sketchesByName.find(n);
+                        if (it == sketchesByName.end()) throw std::invalid_argument("Unbekannte Skizze: " + n);
+                        return it->second;
+                    };
+                    const auto op = static_cast<BooleanOp>(std::clamp(static_cast<int>(get("op", 0)), 0, 2));
+                    if (key == "sweep") {
+                        auto sw = std::make_shared<SweepFeature>(parts.at(0), sketchNamed(need(a, "sketch")), sketchNamed(need(a, "path")));
+                        sw->orientation = static_cast<SweepFeature::Orientation>(std::clamp(static_cast<int>(get("orient", 0)), 0, 1));
+                        sw->op = op;
+                        if (a.count("regions"))
+                            for (const auto& pt : split(a.at("regions"), '/')) {
+                                if (pt.empty()) continue;
+                                const auto v = split(pt, ',');
+                                if (v.size() != 3) throw std::invalid_argument("Ungueltiger Profilbereich");
+                                sw->picks.emplace_back(num(v[0]), num(v[1]), num(v[2]));
+                            }
+                        f = sw;
+                    } else {
+                        auto lo = std::make_shared<LoftFeature>(parts.at(0));
+                        for (const auto& n : split(need(a, "sections"), '/'))
+                            if (!n.empty()) lo->sections.push_back(sketchNamed(n));
+                        lo->ruled = flag("ruled");
+                        lo->closed = flag("closed");
+                        lo->op = op;
+                        f = lo;
+                    }
                 } else if (key == "emboss") {
                     auto it = sketchesByName.find(need(a, "sketch"));
                     if (it == sketchesByName.end()) throw std::invalid_argument("Unbekannte Skizze: " + need(a, "sketch"));

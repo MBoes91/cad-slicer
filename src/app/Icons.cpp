@@ -1146,6 +1146,64 @@ void paint(Icon kind, QPainter& p)
         dot(p, {32, 60}, 3.2);
         break;
     }
+    case Icon::Sweep: {
+        // Rohr, das einem gebogenen Pfad folgt; Profilkreis am Anfang, Pfad gestrichelt
+        QPainterPath path(QPointF(12, 58));
+        path.lineTo(QPointF(12, 34));
+        path.cubicTo(QPointF(12, 14), QPointF(26, 10), QPointF(56, 10));
+        shadow(p, {34, 58}, 24, 5);
+        p.setBrush(Qt::NoBrush);
+        p.setPen(QPen(kInk, 15, Qt::SolidLine, Qt::FlatCap, Qt::RoundJoin));
+        p.drawPath(path);
+        QLinearGradient g(QPointF(4, 0), QPointF(60, 64));
+        g.setColorAt(0, kBody.top);
+        g.setColorAt(1, kBody.right);
+        p.setPen(QPen(QBrush(g), 12, Qt::SolidLine, Qt::FlatCap, Qt::RoundJoin));
+        p.drawPath(path);
+        p.setPen(QPen(kSketch, 1.8, Qt::DashLine));
+        p.drawPath(path);
+        // Profil am Anfang (Kreis, quer zum Pfad) und Ende
+        p.setPen(QPen(kSketch, 2.2));
+        p.setBrush(QColor(kSketchLight.red(), kSketchLight.green(), kSketchLight.blue(), 140));
+        p.drawEllipse(QPointF(12, 58), 7.5, 3.0);
+        p.setPen(QPen(kInk, kPen));
+        p.setBrush(kBody.top);
+        p.drawEllipse(QPointF(56, 10), 3.0, 7.0);
+        break;
+    }
+    case Icon::Loft: {
+        // Uebergang vom Quadrat (unten) zum Kreis (oben)
+        const QPointF a(8, 46), b(32, 58), c(56, 46), d(32, 34);   // Quadrat isometrisch
+        const QRectF top(19, 8, 26, 12);
+        shadow(p, {32, 58}, 26, 6);
+        QPainterPath body;
+        body.moveTo(a);
+        body.lineTo(b);
+        body.lineTo(c);
+        body.lineTo(top.right(), top.center().y());
+        body.arcTo(top, 0, -180);
+        body.closeSubpath();
+        QLinearGradient g(QPointF(8, 0), QPointF(56, 0));
+        g.setColorAt(0, kBody.left);
+        g.setColorAt(0.4, kBody.top);
+        g.setColorAt(1, kBody.right);
+        p.setPen(QPen(kInk, kPen, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        p.setBrush(g);
+        p.drawPath(body);
+        p.setPen(QPen(kInk, 1.0, Qt::SolidLine));
+        p.drawLine(b, QPointF(top.center().x(), top.bottom()));
+        p.setPen(QPen(kSketch, 2.2));
+        p.setBrush(QColor(kSketchLight.red(), kSketchLight.green(), kSketchLight.blue(), 150));
+        p.drawEllipse(top);
+        p.setBrush(Qt::NoBrush);
+        p.setPen(QPen(kSketch, 2.2, Qt::DashLine));
+        p.drawLine(a, d);
+        p.drawLine(d, c);
+        p.setPen(QPen(kSketch, 2.2));
+        p.drawLine(a, b);
+        p.drawLine(b, c);
+        break;
+    }
     case Icon::Text: {
         // Grosses "A" als Skizzenumriss mit Einfuegepunkt unten links
         QPainterPath a;

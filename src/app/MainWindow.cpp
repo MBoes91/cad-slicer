@@ -11,6 +11,7 @@
 #include "core/PrintPlacement.h"
 #include "core/Thread.h"
 #include "core/Emboss.h"
+#include "core/SweepLoft.h"
 
 #include <BRepBuilderAPI_MakePolygon.hxx>
 #include <BRepBuilderAPI_MakeEdge.hxx>
@@ -595,6 +596,10 @@ void MainWindow::buildRibbon()
     aShell->setToolTip(QString::fromUtf8("Wandung: Körper aushöhlen, gewählte Flächen bleiben offen"));
     auto* aThread = act("Gewinde", Icon::Thread, {}, [this] { cmdThread(); });
     aThread->setToolTip(QString::fromUtf8("Gewinde: echtes, druckbares Gewinde auf Bolzen oder in Bohrung (metrisch, G, Trapez, Rund)"));
+    auto* aSweep = act("Sweeping", Icon::Sweep, {}, [this] { cmdSweep(); });
+    aSweep->setToolTip(QString::fromUtf8("Sweeping: Profil entlang eines Pfades (Kurve in einer zweiten Skizze) führen"));
+    auto* aLoft = act("Erhebung", Icon::Loft, {}, [this] { cmdLoft(); });
+    aLoft->setToolTip(QString::fromUtf8("Erhebung: Übergang durch die Profile mehrerer Skizzen, z. B. Quadrat unten, Kreis oben"));
     auto* aEmboss = act(QString::fromUtf8("Prägen"), Icon::Emboss, {}, [this] { cmdEmboss(); });
     aEmboss->setToolTip(QString::fromUtf8("Prägen: Skizzentext oder Kontur erhaben aufsetzen oder vertieft gravieren"));
     auto* aRectPat = act("Rechteckig", Icon::RectPattern, QKeySequence("Ctrl+Shift+R"), [this] { cmdPattern(false); });
@@ -622,7 +627,7 @@ void MainWindow::buildRibbon()
         aWorkAxis->setMenu(menu);
     }
     auto* aPrintEnv = act("3D-Druck", Icon::PrintEnv, {}, [this] { enterPrintEnvironment(); });
-    for (QAction* a : {aSketch, aExtrude, aRevolve, aHole, aFillet, aChamfer, aShell, aThread, aEmboss, aRectPat, aCircPat, aMirror, aWorkPlane, aWorkAxis})
+    for (QAction* a : {aSketch, aExtrude, aRevolve, aHole, aFillet, aChamfer, aShell, aThread, aEmboss, aSweep, aLoft, aRectPat, aCircPat, aMirror, aWorkPlane, aWorkAxis})
         connect(a, &QAction::triggered, this, [this, a] { m_lastCommand = a; });
     aPrintEnv->setToolTip(QString::fromUtf8("3D-Druck-Umgebung: Druckeinstellungen, Modifikatoren, Slicen, G-Code"));
 
@@ -682,8 +687,8 @@ void MainWindow::buildRibbon()
 
     m_modelActions = {aZone, aEnforce, aBlock, aSketch, aExtrude, aRevolve, aHole, aSlice, m_previewAction, aSave,
                       aSettings, aEvent, aPrintEnv, aMeasure, aUpdate, aExitPrint, aParams,
-                      aFillet, aChamfer, aShell, aThread, aEmboss, aRectPat, aCircPat, aMirror, aWorkPlane, aWorkAxis};
-    m_docActions = {aSketch, aExtrude, aRevolve, aHole, aFillet, aChamfer, aShell, aThread, aEmboss, aRectPat, aCircPat, aMirror, aWorkPlane, aWorkAxis, aPrintEnv, aMeasure, aUpdate, aHome, aFit, aPrev, aPan, aZoom, aOrbit,
+                      aFillet, aChamfer, aShell, aThread, aEmboss, aSweep, aLoft, aRectPat, aCircPat, aMirror, aWorkPlane, aWorkAxis};
+    m_docActions = {aSketch, aExtrude, aRevolve, aHole, aFillet, aChamfer, aShell, aThread, aEmboss, aSweep, aLoft, aRectPat, aCircPat, aMirror, aWorkPlane, aWorkAxis, aPrintEnv, aMeasure, aUpdate, aHome, aFit, aPrev, aPan, aZoom, aOrbit,
                     aTop, aFront, aRight, aSlice, aSave, aEvent, aZone, aEnforce, aBlock, m_previewAction};
 
     // --- Skizze (kontextuelles Register, nur im Skizzenmodus sichtbar)
@@ -890,7 +895,7 @@ void MainWindow::buildRibbon()
     m_ribbon->addTab(m_printPage, "3D-Druck");
 
     m_modelTabPage = makeRibbonPage({makePanel("Skizze", {aSketch}),
-                                     makePanel("Erstellen", {aExtrude, aRevolve, aEmboss}),
+                                     makePanel("Erstellen", {aExtrude, aRevolve, aSweep, aLoft, aEmboss}),
                                      makePanel("Ändern", {aHole, aFillet, aChamfer, aShell, aThread}),
                                      makePanel("Arbeitselemente", {aWorkPlane, aWorkAxis}),
                                      makePanel("Muster", {aRectPat, aCircPat, aMirror})});
@@ -1352,7 +1357,8 @@ void MainWindow::refreshBrowser()
         if (!endItem && index >= eop) placeEnd();
         QString label = QString::fromStdString(f->name());
         Icon icon = Icon::Sketch;
-        fw::SketchPtr used;
+        fw::SketchPtr used, used2;
+        std::vector<fw::SketchPtr> usedMore;
         if (auto e = std::dynamic_pointer_cast<fw::ExtrudeFeature>(f)) { icon = Icon::Extrude; used = e->sketch(); }
         else if (auto r = std::dynamic_pointer_cast<fw::RevolveFeature>(f)) { icon = Icon::Revolve; used = r->sketch(); }
         else if (auto h = std::dynamic_pointer_cast<fw::HoleFeature>(f)) { icon = Icon::Hole; used = h->sketch(); }
@@ -1362,6 +1368,8 @@ void MainWindow::refreshBrowser()
         else if (f->type() == fw::FeatureType::Shell) icon = Icon::Shell;
         else if (f->type() == fw::FeatureType::Thread) icon = Icon::Thread;
         else if (auto em = std::dynamic_pointer_cast<fw::EmbossFeature>(f)) { icon = Icon::Emboss; used = em->sketch; }
+        else if (auto sw = std::dynamic_pointer_cast<fw::SweepFeature>(f)) { icon = Icon::Sweep; used = sw->profile; used2 = sw->path; }
+        else if (auto lo = std::dynamic_pointer_cast<fw::LoftFeature>(f)) { icon = Icon::Loft; usedMore = lo->sections; }
         else if (f->type() == fw::FeatureType::WorkPlane) icon = Icon::WorkPlane;
         else if (f->type() == fw::FeatureType::WorkAxis) icon = Icon::WorkAxis;
         else if (f->type() == fw::FeatureType::Import) icon = Icon::OpenDoc;
@@ -1376,7 +1384,10 @@ void MainWindow::refreshBrowser()
         it->setIcon(0, makeIcon(icon));
         it->setFlags(it->flags() | Qt::ItemIsEditable);
         m_itemFeature[it] = f;
-        if (used && !placed.count(used.get())) sketchItem(used, it);
+        if (used) usedMore.insert(usedMore.begin(), used);
+        if (used2) usedMore.push_back(used2);
+        for (const auto& u : usedMore)
+            if (u && !placed.count(u.get())) sketchItem(u, it);
         if (index >= eop) it->setForeground(0, Qt::gray);
 
         if (f->isSuppressed()) {
@@ -1759,6 +1770,53 @@ void MainWindow::cmdEmboss()
     em->mode = m_doc.body().IsNull() ? fw::EmbossFeature::Mode::Raise : fw::EmbossFeature::Mode::Raise;
     m_doc.addFeature(em);
     beginFeatureEdit(em, true, backup);
+}
+
+void MainWindow::cmdSweep()
+{
+    if (m_editFeature || m_pickingPlane) return;
+    // Wie Inventor: zuletzt erstellte unverbrauchte Skizzen; die mit geschlossenem Profil wird Profil, die andere Pfad
+    std::vector<fw::SketchPtr> free;
+    for (const auto& s : sketches())
+        if (!m_doc.isUsed(s) && !s->isEmpty()) free.push_back(s);
+    if (free.size() < 2) {
+        QMessageBox::information(this, "Sweeping", QString::fromUtf8(
+            "Sweeping braucht zwei Skizzen: ein geschlossenes Profil und einen Pfad (Linien, Bögen oder Spline) "
+            "auf einer anderen Ebene, z. B. Kreis auf XY und Pfad auf XZ."));
+        return;
+    }
+    auto hasProfile = [](const fw::SketchPtr& s) {
+        try { return !s->profile().IsNull(); } catch (...) { return false; }
+    };
+    fw::SketchPtr profile, path;
+    for (auto it = free.rbegin(); it != free.rend(); ++it) {
+        if (!profile && hasProfile(*it)) profile = *it;
+        else if (!path) path = *it;
+    }
+    if (!profile) profile = free[free.size() - 2];
+    if (!path) path = free.back() == profile ? free[free.size() - 2] : free.back();
+    const std::string backup = m_doc.toText();
+    auto sw = std::make_shared<fw::SweepFeature>(m_doc.nextName("Sweeping"), profile, path);
+    m_doc.addFeature(sw);
+    beginFeatureEdit(sw, true, backup);
+}
+
+void MainWindow::cmdLoft()
+{
+    if (m_editFeature || m_pickingPlane) return;
+    std::vector<fw::SketchPtr> free;
+    for (const auto& s : sketches())
+        if (!m_doc.isUsed(s) && !s->isEmpty()) free.push_back(s);
+    if (free.size() < 2) {
+        QMessageBox::information(this, "Erhebung", QString::fromUtf8(
+            "Eine Erhebung braucht mindestens zwei Skizzen mit geschlossenem Profil auf verschiedenen (meist parallelen) Ebenen."));
+        return;
+    }
+    const std::string backup = m_doc.toText();
+    auto lo = std::make_shared<fw::LoftFeature>(m_doc.nextName("Erhebung"));
+    lo->sections = free;
+    m_doc.addFeature(lo);
+    beginFeatureEdit(lo, true, backup);
 }
 
 void MainWindow::cmdPattern(bool circular)
@@ -2220,6 +2278,7 @@ std::vector<gp_Pnt>* MainWindow::regionPicks() const
     if (auto e = std::dynamic_pointer_cast<fw::ExtrudeFeature>(m_editFeature)) return &e->profilePicksRef();
     if (auto r = std::dynamic_pointer_cast<fw::RevolveFeature>(m_editFeature)) return &r->profilePicksRef();
     if (auto em = std::dynamic_pointer_cast<fw::EmbossFeature>(m_editFeature)) return &em->picks;
+    if (auto sw = std::dynamic_pointer_cast<fw::SweepFeature>(m_editFeature)) return &sw->picks;
     return nullptr;
 }
 
@@ -2229,6 +2288,7 @@ fw::SketchPtr sketchOf(const fw::FeaturePtr& f)
     if (auto e = std::dynamic_pointer_cast<fw::ExtrudeFeature>(f)) return e->sketch();
     if (auto r = std::dynamic_pointer_cast<fw::RevolveFeature>(f)) return r->sketch();
     if (auto em = std::dynamic_pointer_cast<fw::EmbossFeature>(f)) return em->sketch;
+    if (auto sw = std::dynamic_pointer_cast<fw::SweepFeature>(f)) return sw->profile;
     return nullptr;
 }
 
@@ -2513,6 +2573,86 @@ void MainWindow::beginFeatureEdit(const fw::FeaturePtr& f, bool isNew, const std
         connect(axis, &QComboBox::currentIndexChanged, m_panel, apply);
         connect(extentGroup, &QButtonGroup::idClicked, m_panel, apply);
         connect(angle, &ValueEdit::valueEdited, m_panel, apply);
+        connect(opGroup, &QButtonGroup::idClicked, m_panel, apply);
+    } else if (auto sw = std::dynamic_pointer_cast<fw::SweepFeature>(f)) {
+        m_panel->begin(makeIcon(Icon::Sweep), QString::fromUtf8("Sweeping  ›  %1").arg(QString::fromStdString(sw->name())));
+        auto* in = m_panel->addSection("Eingabegeometrie");
+        auto* profile = profileCombo(sw->profile);
+        in->addRow("Profil", profile);
+        auto* pathBox = profileCombo(sw->path);
+        in->addRow("Pfad", pathBox);
+        auto* beh = m_panel->addSection("Verhalten");
+        auto* orientGroup = new QButtonGroup(m_panel);
+        beh->addRow("Ausrichtung", PropertyPanel::choiceRow(orientGroup,
+            {{textIcon(QString::fromUtf8("↷")), QString::fromUtf8("Pfad folgen (Profil bleibt senkrecht zum Pfad)")},
+             {textIcon(QString::fromUtf8("⇉")), QString::fromUtf8("Parallel (Profil behält seine Lage)")}}, static_cast<int>(sw->orientation)));
+        auto* out = m_panel->addSection("Ausgabe");
+        auto* opGroup = new QButtonGroup(m_panel);
+        out->addRow("Boolesch", PropertyPanel::choiceRow(opGroup,
+            {{opIcon(fw::BooleanOp::Join), "Verbinden"}, {opIcon(fw::BooleanOp::Cut), "Differenz"},
+             {opIcon(fw::BooleanOp::Intersect), "Schnittmenge"}}, static_cast<int>(sw->op)));
+        auto apply = [this, sw, profile, pathBox, orientGroup, opGroup, sketchAt] {
+            if (auto s = sketchAt(profile->currentIndex())) {
+                if (s != sw->profile) sw->picks.clear();
+                sw->profile = s;
+            }
+            if (auto s = sketchAt(pathBox->currentIndex())) sw->path = s;
+            sw->orientation = static_cast<fw::SweepFeature::Orientation>(orientGroup->checkedId());
+            sw->op = static_cast<fw::BooleanOp>(opGroup->checkedId());
+            schedulePreview();
+        };
+        connect(profile, &QComboBox::currentIndexChanged, m_panel, apply);
+        connect(pathBox, &QComboBox::currentIndexChanged, m_panel, apply);
+        connect(orientGroup, &QButtonGroup::idClicked, m_panel, apply);
+        connect(opGroup, &QButtonGroup::idClicked, m_panel, apply);
+    } else if (auto lo = std::dynamic_pointer_cast<fw::LoftFeature>(f)) {
+        m_panel->begin(makeIcon(Icon::Loft), QString::fromUtf8("Erhebung  ›  %1").arg(QString::fromStdString(lo->name())));
+        auto* in = m_panel->addSection("Querschnitte");
+        auto* list = new QListWidget;
+        list->setMaximumHeight(130);
+        list->setDragDropMode(QAbstractItemView::InternalMove);
+        list->setToolTip(QString::fromUtf8("Haken = Querschnitt. Reihenfolge per Ziehen ändern."));
+        // Gewaehlte zuerst in ihrer Reihenfolge, dann die uebrigen Skizzen
+        std::vector<fw::SketchPtr> order = lo->sections;
+        for (const auto& s : sk)
+            if (std::find(order.begin(), order.end(), s) == order.end()) order.push_back(s);
+        for (const auto& s : order) {
+            auto* it = new QListWidgetItem(makeIcon(Icon::Sketch), QString::fromStdString(s->name()), list);
+            it->setFlags(Qt::ItemIsEnabled | Qt::ItemIsUserCheckable | Qt::ItemIsSelectable | Qt::ItemIsDragEnabled);
+            const bool on = std::find(lo->sections.begin(), lo->sections.end(), s) != lo->sections.end();
+            it->setCheckState(on ? Qt::Checked : Qt::Unchecked);
+        }
+        in->addRow(list);
+        auto* beh = m_panel->addSection("Verhalten");
+        auto* ruled = new QCheckBox(QString::fromUtf8("Gerade Flächen zwischen den Querschnitten"));
+        ruled->setChecked(lo->ruled);
+        beh->addRow("", ruled);
+        auto* closed = new QCheckBox(QString::fromUtf8("Geschlossener Ring"));
+        closed->setToolTip(QString::fromUtf8("Letzter Querschnitt läuft zurück zum ersten (mindestens drei Querschnitte)"));
+        closed->setChecked(lo->closed);
+        beh->addRow("", closed);
+        auto* out = m_panel->addSection("Ausgabe");
+        auto* opGroup = new QButtonGroup(m_panel);
+        out->addRow("Boolesch", PropertyPanel::choiceRow(opGroup,
+            {{opIcon(fw::BooleanOp::Join), "Verbinden"}, {opIcon(fw::BooleanOp::Cut), "Differenz"},
+             {opIcon(fw::BooleanOp::Intersect), "Schnittmenge"}}, static_cast<int>(lo->op)));
+        auto apply = [this, lo, list, ruled, closed, opGroup] {
+            std::vector<fw::SketchPtr> secs;
+            for (int i = 0; i < list->count(); ++i) {
+                if (list->item(i)->checkState() != Qt::Checked) continue;
+                const std::string n = list->item(i)->text().toStdString();
+                for (const auto& s : sketches()) if (s->name() == n) secs.push_back(s);
+            }
+            lo->sections = secs;
+            lo->ruled = ruled->isChecked();
+            lo->closed = closed->isChecked();
+            lo->op = static_cast<fw::BooleanOp>(opGroup->checkedId());
+            schedulePreview();
+        };
+        connect(list, &QListWidget::itemChanged, m_panel, apply);
+        connect(list->model(), &QAbstractItemModel::rowsMoved, m_panel, apply);
+        connect(ruled, &QCheckBox::toggled, m_panel, apply);
+        connect(closed, &QCheckBox::toggled, m_panel, apply);
         connect(opGroup, &QButtonGroup::idClicked, m_panel, apply);
     } else if (auto em = std::dynamic_pointer_cast<fw::EmbossFeature>(f)) {
         m_panel->begin(makeIcon(Icon::Emboss), QString::fromUtf8("Prägen  ›  %1").arg(QString::fromStdString(em->name())));
