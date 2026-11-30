@@ -1265,6 +1265,34 @@ static void testCombing()
     CHECK(!crosses);
 }
 
+static void testMinLayerTime()
+{
+    fw::PrinterProfile pp;
+    pp.skirtLoops = 0;
+    // Duenner Turm: jede Schicht waere in unter einer Sekunde fertig
+    const TopoDS_Shape tower = BRepPrimAPI_MakeBox(6, 6, 10).Shape();
+    const auto slow = fw::slice(tower, pp);
+    pp.minLayerTime = 0;
+    const auto fast = fw::slice(tower, pp);
+    CHECK(slow.ok && fast.ok);
+    int slowed = 0;
+    double minFactor = 1;
+    for (const auto& L : slow.layers) if (L.slowdown < 0.999) { ++slowed; minFactor = std::min(minFactor, L.slowdown); }
+    std::printf("Mindestschichtzeit: %d von %zu Schichten langsamer (bis %.0f %%), %.0f s statt %.0f s\n", slowed,
+                slow.layers.size(), minFactor * 100, slow.estimatedSeconds, fast.estimatedSeconds);
+    CHECK(slowed >= static_cast<int>(slow.layers.size()) - 2);
+    CHECK(slow.estimatedSeconds > fast.estimatedSeconds * 1.5);
+    CHECK(slow.gcode.find(";Mindestschichtzeit") != std::string::npos && fast.gcode.find(";Mindestschichtzeit") == std::string::npos);
+    // Nie langsamer als die Untergrenze
+    CHECK(slow.gcode.find("G1 F540 ") == std::string::npos); // 9 mm/s
+    // Grosse Schichten bleiben schnell
+    pp.minLayerTime = 8;
+    const auto big = fw::slice(BRepPrimAPI_MakeBox(80, 80, 2).Shape(), pp);
+    int bigSlowed = 0;
+    for (const auto& L : big.layers) if (L.slowdown < 0.999) ++bigSlowed;
+    CHECK(big.ok && bigSlowed == 0);
+}
+
 static void testArrange()
 {
     // Vier Quader 60x40x10, einer 150x30x5 (laenger als die halbe Breite), einer zu gross
@@ -1597,6 +1625,7 @@ int main()
     testIroning();
     testAdaptiveLayers();
     testCombing();
+    testMinLayerTime();
     testWorkFeatures();
     testThread();
     testPlacement();

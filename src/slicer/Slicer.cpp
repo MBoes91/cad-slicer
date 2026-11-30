@@ -766,6 +766,46 @@ SliceResult slice(const TopoDS_Shape& bodyIn, const PrinterProfile& pp, const Pr
                 L.travelRetract.push_back(std::sqrt(dist2(from, target)) > pp.retractMinTravel ? 1 : 0);
             };
 
+            auto speedFor = [&](PathType t) {
+                double speed = pp.printSpeed;
+                switch (t) {
+                case PathType::OuterWall: speed = pp.outerWallSpeed; break;
+                case PathType::InnerWall: speed = pp.innerWallSpeed; break;
+                case PathType::Solid: speed = pp.topBottomSpeed; break;
+                case PathType::Skirt: case PathType::Brim: speed = pp.firstLayerSpeed; break;
+                case PathType::Infill: speed = pp.printSpeed; break;
+                case PathType::Support: speed = pp.supportSpeed; break;
+                case PathType::Bridge: speed = pp.bridgeSpeed; break;
+                case PathType::Ironing: speed = pp.ironingSpeed; break;
+                }
+                if (i == 0) speed = std::min(speed, pp.firstLayerSpeed);
+                return speed;
+            };
+            auto segSpeed = [&](const ToolPath& tp, size_t k, double speed) {
+                return k < tp.overhang.size() && tp.overhang[k] ? std::min(speed, pp.overhangSpeed) : speed;
+            };
+            // Mindestschichtzeit: Druckzeit der Schicht schaetzen und alle Druckwege gleichmaessig verlangsamen
+            double slow = 1.0;
+            if (pp.minLayerTime > 0 && i > 0) {
+                double t = 0;
+                for (const auto& tp : L.paths) {
+                    const double v = speedFor(tp.type);
+                    const size_t m = tp.points.size();
+                    const size_t segs = tp.closed ? m : m - 1;
+                    for (size_t k = 0; k < segs; ++k)
+                        t += std::sqrt(dist2(tp.points[k], tp.points[(k + 1) % m])) / segSpeed(tp, k, v);
+                }
+                if (t > 1e-6 && t < pp.minLayerTime) {
+                    slow = t / pp.minLayerTime;
+                    std::ostringstream s;
+                    s << std::fixed << std::setprecision(1) << "Mindestschichtzeit: " << t << " s -> " << pp.minLayerTime
+                      << " s, Geschwindigkeit " << std::setprecision(0) << slow * 100 << " %";
+                    g.comment(s.str());
+                }
+            }
+            L.slowdown = slow;
+            auto slowed = [&](double v) { return slow >= 1.0 ? v : std::max(std::min(v, pp.minPrintSpeed), v * slow); };
+
             PathType current = PathType::Infill;
             bool firstPath = true;
             int restoreFan = -1;
@@ -784,18 +824,7 @@ SliceResult slice(const TopoDS_Shape& bodyIn, const PrinterProfile& pp, const Pr
                     current = tp.type;
                     firstPath = false;
                 }
-                double speed = pp.printSpeed;
-                switch (tp.type) {
-                case PathType::OuterWall: speed = pp.outerWallSpeed; break;
-                case PathType::InnerWall: speed = pp.innerWallSpeed; break;
-                case PathType::Solid: speed = pp.topBottomSpeed; break;
-                case PathType::Skirt: case PathType::Brim: speed = pp.firstLayerSpeed; break;
-                case PathType::Infill: speed = pp.printSpeed; break;
-                case PathType::Support: speed = pp.supportSpeed; break;
-                case PathType::Bridge: speed = pp.bridgeSpeed; break;
-                case PathType::Ironing: speed = pp.ironingSpeed; break;
-                }
-                if (i == 0) speed = std::min(speed, pp.firstLayerSpeed);
+                const double speed = speedFor(tp.type);
                 const double flow = tp.type == PathType::Bridge ? pp.bridgeFlowPercent / 100.0
                                    : tp.type == PathType::Ironing ? pp.ironingFlowPercent / 100.0 : 1.0;
 
@@ -821,7 +850,7 @@ SliceResult slice(const TopoDS_Shape& bodyIn, const PrinterProfile& pp, const Pr
                         overhangFan = -1;
                     }
                     const Vec2& b = tp.points[(k + 1) % m];
-                    g.extrudeTo(b.x, b.y, over ? std::min(speed, pp.overhangSpeed) : speed, L.height, flow);
+                    g.extrudeTo(b.x, b.y, slowed(segSpeed(tp, k, speed)), L.height, flow);
                 }
                 if (overhangFan >= 0) {
                     if (g.fan() != overhangFan) g.setFan(overhangFan);

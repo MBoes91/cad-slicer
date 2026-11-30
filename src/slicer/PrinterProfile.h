@@ -77,6 +77,9 @@ struct PrinterProfile {
     // Kuehlung
     int fanPercent = 100;
     int fanFromLayer = 2;          // 1-basiert
+    // Mindestschichtzeit: kleine Schichten langsamer drucken, damit sie abkuehlen koennen
+    double minLayerTime = 8.0;     // s (0 = aus)
+    double minPrintSpeed = 10.0;   // mm/s, langsamer wird nie gedruckt
 
     // Qualitaet
     double layerHeight = 0.2;

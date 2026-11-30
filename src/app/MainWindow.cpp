@@ -3282,12 +3282,15 @@ void MainWindow::sliceFinished()
         return;
     }
     const int minutes = static_cast<int>(m_slice.estimatedSeconds / 60.0 + 0.5);
-    statusBar()->showMessage(QString::fromUtf8("Geslict: %1 Schichten · ca. %2 h %3 min · %4 m Filament · %5 g · %6 €")
+    int slowed = 0;
+    for (const auto& L : m_slice.layers) if (L.slowdown < 0.999) ++slowed;
+    statusBar()->showMessage(QString::fromUtf8("Geslict: %1 Schichten · ca. %2 h %3 min · %4 m Filament · %5 g · %6 €%7")
         .arg(m_slice.layers.size())
         .arg(minutes / 60).arg(minutes % 60)
         .arg(m_slice.filamentMm / 1000.0, 0, 'f', 2)
         .arg(m_slice.filamentGrams, 0, 'f', 1)
-        .arg(m_slice.filamentCost, 0, 'f', 2));
+        .arg(m_slice.filamentCost, 0, 'f', 2)
+        .arg(slowed > 0 ? QString::fromUtf8(" · %1 Schichten wegen Mindestschichtzeit langsamer").arg(slowed) : QString()));
     if (!m_slice.warnings.empty()) {
         QStringList w;
         for (const auto& s : m_slice.warnings) w << QString::fromUtf8(s.c_str());

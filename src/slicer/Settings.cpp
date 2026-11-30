@@ -157,6 +157,12 @@ const std::vector<SettingDef>& settingDefs()
         I("fan_from_layer", "Kühlung", "Lüfter ab Schicht", &P::fanFromLayer, 1, 100, "", false,
           "Die ersten Schichten ohne Lüfter haften besser."),
 
+        D("min_layer_time", "Kühlung", "Mindestschichtzeit", &P::minLayerTime, 0, 60, "s", false,
+          "Wäre eine Schicht schneller fertig, wird sie langsamer gedruckt. So kühlt kleines oder spitzes Material ab, "
+          "bevor die nächste Schicht kommt, und zerläuft nicht. 0 = aus."),
+        D("min_print_speed", "Kühlung", "Langsamste Geschwindigkeit", &P::minPrintSpeed, 1, 50, "mm/s", true,
+          "Untergrenze beim Verlangsamen."),
+
         D("retract_length", "Rückzug", "Rückzugslänge", &P::retractLength, 0, 10, "mm", false,
           "Gegen Fäden. Ender 3 V2 (Bowden): 4 bis 6 mm."),
         D("retract_speed", "Rückzug", "Rückzugsgeschwindigkeit", &P::retractSpeed, 5, 100, "mm/s"),
