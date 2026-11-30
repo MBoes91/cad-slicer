@@ -45,6 +45,7 @@ add_library(formwerk_core STATIC
   src/core/PartDocument.cpp
   src/core/Expression.cpp
   src/core/ModifyFeatures.cpp
+  src/core/Fit.cpp
   src/core/Thread.cpp
   src/core/WorkFeatures.cpp
   src/core/SketchOps.cpp

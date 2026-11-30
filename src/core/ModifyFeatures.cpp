@@ -146,7 +146,7 @@ TopoDS_Shape HoleFeature::tool(const TopoDS_Shape& body) const
     const auto pts = centers();
     if (pts.empty()) throw std::runtime_error("Die Skizze enthaelt keine Bohrungsmittelpunkte (Punkt oder Kreis)");
     if (diameter <= 0) throw std::runtime_error("Bohrungsdurchmesser muss groesser als 0 sein");
-    const double r = diameter / 2;
+    const double r = drillDiameter() / 2;
     const double len = throughAll ? 2 * diagonal(body) : depth;
     if (len <= 0) throw std::runtime_error("Bohrungstiefe muss groesser als 0 sein");
     if (kind == Kind::Counterbore && (cbDiameter <= diameter || cbDepth <= 0 || cbDepth >= len))
@@ -167,7 +167,7 @@ TopoDS_Shape HoleFeature::tool(const TopoDS_Shape& body) const
         if (kind == Kind::Counterbore) {
             parts.push_back(BRepPrimAPI_MakeCylinder(gp_Ax2(start, d), cbDiameter / 2, cbDepth + over).Shape());
         } else if (kind == Kind::Countersink) {
-            const double h = (csDiameter - diameter) / 2 / std::tan(csAngle * M_PI / 360.0);
+            const double h = (csDiameter - 2 * r) / 2 / std::tan(csAngle * M_PI / 360.0);
             const double rTop = csDiameter / 2 + over * std::tan(csAngle * M_PI / 360.0);
             parts.push_back(BRepPrimAPI_MakeCone(gp_Ax2(start, d), rTop, r, h + over).Shape());
         }

@@ -8,10 +8,12 @@
 #include <BRepBuilderAPI_MakeFace.hxx>
 #include <BRepBuilderAPI_MakePolygon.hxx>
 #include <BRepPrimAPI_MakeBox.hxx>
+#include <BRepPrimAPI_MakeCone.hxx>
 #include <BRepPrimAPI_MakeCylinder.hxx>
 #include <BRepPrimAPI_MakePrism.hxx>
 #include <TopoDS.hxx>
 #include <TopoDS_Face.hxx>
+#include <gp.hxx>
 #include <gp_Ax3.hxx>
 
 #include <algorithm>
@@ -191,6 +193,38 @@ CalibrationPrint flowCube(const PrinterProfile& base)
     s.z1 = 10;
     s.value = flowCubeWall(base);
     s.label = "Wand " + fmt(s.value, 2) + " mm";
+    cp.sections.push_back(s);
+    return cp;
+}
+
+double fitTestClearance(int i)
+{
+    return 0.1 * std::clamp(i, 0, 5);
+}
+
+CalibrationPrint fitTest(const PrinterProfile& base)
+{
+    CalibrationPrint cp;
+    cp.name = "Passungstest";
+    cp.profile = base;
+    const double pitch = 14, t = 5, depth = 18;
+    TopoDS_Shape plate = box(0, 0, 0, 6 * pitch + 2, depth, t);
+    for (int i = 0; i < 6; ++i) {
+        const double cx = 8 + i * pitch;
+        const double r = (10 + fitTestClearance(i)) / 2;
+        BRepAlgoAPI_Cut cut(plate, BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(cx, depth / 2 + 1, -1), gp::DZ()), r, t + 2).Shape());
+        if (cut.IsDone()) plate = cut.Shape();
+        plate = engraveFront(plate, std::to_string(i), cx, t / 2, 3.2, 0.6);
+    }
+    // Bolzen Ø10 mit kleiner Fase oben, daneben
+    const gp_Pnt pc(6 * pitch + 12, depth / 2 + 1, 0);
+    TopoDS_Shape pin = BRepPrimAPI_MakeCylinder(gp_Ax2(pc, gp::DZ()), 5, 11.5).Shape();
+    pin = fuse(pin, BRepPrimAPI_MakeCone(gp_Ax2(pc.Translated(gp_Vec(0, 0, 11.5)), gp::DZ()), 5, 4.5, 0.5).Shape());
+    cp.shape = fuse(plate, pin);
+    CalibrationSection s;
+    s.z0 = 0;
+    s.z1 = 12;
+    s.label = "Bohrungen 0-5 (+0,0 … +0,5 mm)";
     cp.sections.push_back(s);
     return cp;
 }

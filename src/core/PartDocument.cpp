@@ -6,6 +6,7 @@
 
 #include "core/Expression.h"
 #include "core/Thread.h"
+#include "core/Fit.h"
 #include "core/Emboss.h"
 #include "core/SweepLoft.h"
 #include "core/RibDraft.h"
@@ -263,6 +264,7 @@ void writeModifyFeature(std::ostream& o, const FeaturePtr& f, bool embedImports)
           << ";flip=" << (h->flip ? 1 : 0) << ";dia=" << h->diameter << ";depth=" << h->depth
           << ";cbd=" << h->cbDiameter << ";cbdepth=" << h->cbDepth << ";csd=" << h->csDiameter
           << ";csangle=" << h->csAngle << ";tip=" << h->tipAngle;
+        if (h->fit != FitKind::None) o << ";fit=" << static_cast<int>(h->fit) << ";fitc=" << h->fitClearance;
     } else if (auto e = std::dynamic_pointer_cast<EdgeFeature>(f)) {
         o << (f->type() == FeatureType::Fillet ? "fillet = " : "chamfer = ") << safeName(f->name())
           << ";size=" << e->size << ";edges=" << pointList(e->edges);
@@ -285,6 +287,9 @@ void writeModifyFeature(std::ostream& o, const FeaturePtr& f, bool embedImports)
           << ";family=" << static_cast<int>(th->family) << ";size=" << esc(th->size)
           << ";pitch=" << th->pitch << ";len=" << th->length << ";off=" << th->offset << ";flip=" << (th->flipStart ? 1 : 0)
           << ";left=" << (th->leftHand ? 1 : 0) << ";mode=" << static_cast<int>(th->mode) << ";c=" << th->clearance;
+    } else if (auto fi = std::dynamic_pointer_cast<FitFeature>(f)) {
+        o << "fit = " << safeName(f->name()) << ";faces=" << pointList(fi->faces)
+          << ";kind=" << static_cast<int>(fi->kind) << ";c=" << fi->clearance;
     } else if (auto rb = std::dynamic_pointer_cast<RibFeature>(f)) {
         o << "rib = " << safeName(f->name()) << ";sketch=" << safeName(rb->sketch->name()) << ";t=" << rb->thickness
           << ";dir=" << static_cast<int>(rb->direction);
@@ -603,7 +608,7 @@ bool PartDocument::fromText(const std::string& text, std::string* error)
                 }
                 features.push_back(f);
                 featuresByName[f->name()] = f;
-            } else if (key == "hole" || key == "fillet" || key == "chamfer" || key == "pattern" || key == "mirror" || key == "shell" || key == "import" || key == "thread" || key == "workplane" || key == "workaxis" || key == "emboss" || key == "sweep" || key == "loft" || key == "rib" || key == "draft") {
+            } else if (key == "hole" || key == "fillet" || key == "chamfer" || key == "pattern" || key == "mirror" || key == "shell" || key == "import" || key == "thread" || key == "workplane" || key == "workaxis" || key == "emboss" || key == "sweep" || key == "loft" || key == "rib" || key == "draft" || key == "fit") {
                 const auto a = attrs(parts);
                 auto get = [&](const char* k, double def) { return a.count(k) ? num(a.at(k)) : def; };
                 auto flag = [&](const char* k) { return a.count(k) && a.at(k) == "1"; };
@@ -676,6 +681,8 @@ bool PartDocument::fromText(const std::string& text, std::string* error)
                     h->csDiameter = get("csd", h->csDiameter);
                     h->csAngle = get("csangle", h->csAngle);
                     h->tipAngle = get("tip", h->tipAngle);
+                    h->fit = static_cast<FitKind>(std::clamp(static_cast<int>(get("fit", 0)), 0, 4));
+                    h->fitClearance = get("fitc", 0);
                     f = h;
                 } else if (key == "fillet" || key == "chamfer") {
                     std::shared_ptr<EdgeFeature> e;
@@ -773,6 +780,18 @@ bool PartDocument::fromText(const std::string& text, std::string* error)
                             em->picks.emplace_back(num(v[0]), num(v[1]), num(v[2]));
                         }
                     f = em;
+                } else if (key == "fit") {
+                    auto fi = std::make_shared<FitFeature>(parts.at(0));
+                    if (a.count("faces"))
+                        for (const auto& pt : split(a.at("faces"), '/')) {
+                            if (pt.empty()) continue;
+                            const auto v = split(pt, ',');
+                            if (v.size() != 3) throw std::invalid_argument("Ungueltige Flaeche");
+                            fi->faces.emplace_back(num(v[0]), num(v[1]), num(v[2]));
+                        }
+                    fi->kind = static_cast<FitKind>(std::clamp(static_cast<int>(get("kind", 2)), 0, 4));
+                    fi->clearance = get("c", 0.3);
+                    f = fi;
                 } else if (key == "thread") {
                     auto th = std::make_shared<ThreadFeature>(parts.at(0));
                     if (a.count("faces"))

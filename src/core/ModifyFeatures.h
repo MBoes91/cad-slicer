@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/Features.h"
+#include "core/Fit.h"
 
 #include <TopoDS_Edge.hxx>
 #include <TopoDS_Face.hxx>
@@ -38,6 +39,9 @@ public:
     double cbDiameter = 11, cbDepth = 4;        // Senkung
     double csDiameter = 12, csAngle = 90;       // Kegelsenkung
     double tipAngle = 118;                      // Bohrspitze (0 = flach)
+    FitKind fit = FitKind::None;                // Passung: Bohrung um das Spiel groesser
+    double fitClearance = 0;                    // Spiel im Durchmesser
+    double drillDiameter() const { return diameter + (fit == FitKind::None ? 0.0 : fitClearance); }
 
 private:
     SketchPtr m_sketch;

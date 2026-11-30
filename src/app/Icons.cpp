@@ -1204,6 +1204,25 @@ void paint(Icon kind, QPainter& p)
         p.drawLine(QPointF(25, 43), QPointF(36, 43));
         break;
     }
+    case Icon::Clearance: {
+        // Bolzen ueber einer Bohrung, der bernsteinfarbene Ring zeigt das Spiel
+        const Iso s{QPointF(32, 30), 1.0};
+        shadow(p, s(13, 13, 0) + QPointF(0, 14), 28, 9);
+        isoBox(p, s, 0, 0, -10, 26, 26, 10);
+        const QPointF c = s(13, 13, 0);
+        const QRectF e(c.x() - 10.5, c.y() - 6, 21, 12);
+        QLinearGradient g(e.topLeft(), e.bottomLeft());
+        g.setColorAt(0, QColor(40, 48, 60));
+        g.setColorAt(1, QColor(110, 124, 146));
+        p.setPen(QPen(kInk, kPen));
+        p.setBrush(g);
+        p.drawEllipse(e);
+        p.setPen(QPen(kAmber, 2.4));
+        p.setBrush(Qt::NoBrush);
+        p.drawEllipse(e.adjusted(1.2, 0.8, -1.2, -0.8));
+        isoCylinder(p, c + QPointF(0, -8), 7.5, 26, kGrey, 1.3);
+        break;
+    }
     case Icon::PrintSend: {
         // Drucker mit Funkwellen
         const Iso s{QPointF(26, 40), 1.0};

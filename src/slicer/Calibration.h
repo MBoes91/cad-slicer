@@ -44,6 +44,11 @@ CalibrationPrint scaleCross(const PrinterProfile& base, double size = 80, double
 // Neuer Massstab in Prozent: mit 'currentPercent' gedruckt, Soll 'nominal', gemessen 'measured'
 double scaleFromMeasurement(double currentPercent, double nominal, double measured);
 
+// Passungstest: Platte mit sechs Bohrungen Ø10 (+0,0 … +0,5 mm, Ziffer = Zehntel) und ein Bolzen Ø10
+CalibrationPrint fitTest(const PrinterProfile& base);
+// Spiel (Durchmesser) der Bohrung Nummer i (0..5) im Passungstest
+double fitTestClearance(int i);
+
 // E-Schritte: Wenn 'requested' mm angefordert und 'measured' mm eingezogen wurden
 double eStepsFromMeasurement(double currentSteps, double requested, double measured);
 // G-Code, der 'length' mm Filament langsam durch die heisse Duese foerdert

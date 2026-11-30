@@ -4,6 +4,7 @@
 #include "core/PartDocument.h"
 #include "core/PrintPlacement.h"
 #include "core/Thread.h"
+#include "core/Fit.h"
 #include "core/WorkFeatures.h"
 #include "core/SketchOps.h"
 #include "core/SketchText.h"
@@ -29,6 +30,7 @@
 
 #include <BRepGProp.hxx>
 #include <BRepAdaptor_Curve.hxx>
+#include <BRepAdaptor_Surface.hxx>
 #include <TopExp_Explorer.hxx>
 #include <TopoDS.hxx>
 #include <GProp_GProps.hxx>
@@ -309,6 +311,66 @@ static void testThread()
     CHECK(doc2.fromText(doc.toText()));
     auto t2 = doc2.features().empty() ? nullptr : std::dynamic_pointer_cast<fw::ThreadFeature>(doc2.features().back());
     CHECK(t2 && t2->faces.size() == 1 && t2->size == "Rd20x1/8\"" && t2->leftHand && t2->family == fw::ThreadFamily::Round && std::abs(t2->clearance - 0.25) < 1e-9);
+}
+
+static void testFits()
+{
+    // Platte mit Bolzen Ø8 und Bohrung Ø8
+    TopoDS_Shape body = BRepPrimAPI_MakeBox(gp_Pnt(-20, -10, -5), 40, 20, 5).Shape();
+    body = BRepAlgoAPI_Fuse(body, BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(-10, 0, 0), gp::DZ()), 4, 10).Shape()).Shape();
+    body = BRepAlgoAPI_Cut(body, BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(10, 0, -6), gp::DZ()), 4, 7).Shape()).Shape();
+    const double v0 = volume(body);
+    fw::FitFeature f("Passung1");
+    f.faces = {gp_Pnt(-6, 0, 5), gp_Pnt(14, 0, -2)};
+    f.kind = fw::FitKind::Slide;
+    f.clearance = 0.4;
+    TopoDS_Shape r;
+    try { r = f.apply(body); } catch (const std::exception& e) { std::printf("Passung: %s\n", e.what()); }
+    CHECK(!r.IsNull() && f.info().size() == 2);
+    if (!r.IsNull() && f.info().size() == 2) {
+        CHECK(!f.info()[0].hole && std::abs(f.info()[0].printed - 7.6) < 1e-6);
+        CHECK(f.info()[1].hole && std::abs(f.info()[1].printed - 8.4) < 1e-6);
+        // Bolzen: Ring 4..3,8 ueber 10 mm weg; Bohrung: Ring 4..4,2 ueber 5 mm weg
+        const double expect = v0 - M_PI * (16 - 3.8 * 3.8) * 10 - M_PI * (4.2 * 4.2 - 16) * 5;
+        std::printf("Passung: Volumen %.2f (erwartet %.2f), gueltig %d\n", volume(r), expect, int(BRepCheck_Analyzer(r).IsValid()));
+        CHECK(std::abs(volume(r) - expect) < 0.5);
+        CHECK(BRepCheck_Analyzer(r).IsValid());
+        // Neue Flaechen sind wieder Zylinder mit dem neuen Durchmesser
+        BRepAdaptor_Surface pin(TopoDS::Face(fw::faceAt(r, gp_Pnt(-6.2, 0, 5))));
+        CHECK(pin.GetType() == GeomAbs_Cylinder && std::abs(pin.Cylinder().Radius() - 3.8) < 1e-6);
+    }
+    // Halbe Bohrung am Rand (Teilzylinder): nur der Bogen waechst
+    TopoDS_Shape edge = BRepAlgoAPI_Cut(BRepPrimAPI_MakeBox(gp_Pnt(0, 0, 0), 20, 20, 5).Shape(),
+                                        BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(10, 0, -1), gp::DZ()), 3, 7).Shape()).Shape();
+    fw::FitFeature h("Passung2");
+    h.faces = {gp_Pnt(10, 3, 2)};
+    h.clearance = 0.2;
+    TopoDS_Shape r2;
+    try { r2 = h.apply(edge); } catch (const std::exception& e) { std::printf("Passung: %s\n", e.what()); }
+    CHECK(!r2.IsNull() && std::abs(volume(edge) - volume(r2) - M_PI * (3.1 * 3.1 - 9) * 5 / 2) < 0.1);
+
+    // Bohrung mit Passung: Durchmesser waechst um das Spiel
+    fw::PartDocument doc;
+    auto sk = std::make_shared<fw::Sketch>("Skizze1", fw::SketchPlane::XY);
+    sk->addRectangle(0, 0, 20, 20);
+    doc.addFeature(sk);
+    doc.addFeature(std::make_shared<fw::ExtrudeFeature>("Extrusion1", sk, 5.0));
+    auto pt = std::make_shared<fw::Sketch>("Skizze2", fw::SketchPlane::XY, 5.0);
+    pt->addCircle(10, 10, 2);
+    doc.addFeature(pt);
+    auto hole = std::make_shared<fw::HoleFeature>("Bohrung1", pt);
+    hole->diameter = 8; hole->throughAll = true;
+    hole->fit = fw::FitKind::Press; hole->fitClearance = 0.1;
+    doc.addFeature(hole);
+    CHECK(doc.recompute());
+    CHECK(std::abs(volume(doc.body()) - (2000 - M_PI * 4.05 * 4.05 * 5)) < 0.2);
+    doc.addFeature(std::make_shared<fw::FitFeature>(f));
+    fw::PartDocument doc2;
+    CHECK(doc2.fromText(doc.toText()));
+    auto h2 = std::dynamic_pointer_cast<fw::HoleFeature>(doc2.features().at(3));
+    auto f2 = std::dynamic_pointer_cast<fw::FitFeature>(doc2.features().back());
+    CHECK(h2 && h2->fit == fw::FitKind::Press && std::abs(h2->fitClearance - 0.1) < 1e-9);
+    CHECK(f2 && f2->faces.size() == 2 && f2->kind == fw::FitKind::Slide && std::abs(f2->clearance - 0.4) < 1e-9);
 }
 
 static void testRevolve()
@@ -1332,6 +1394,16 @@ static void testPrintCheck()
 static void testCalibration()
 {
     fw::PrinterProfile pp;
+    // Passungstest: Platte mit sechs Bohrungen plus Bolzen, slicebar
+    {
+        const auto ft = fw::fitTest(pp);
+        const double expect = 86 * 18 * 5 - [] { double a = 0; for (int i = 0; i < 6; ++i) a += M_PI * std::pow((10 + fw::fitTestClearance(i)) / 2, 2) * 5; return a; }()
+                              + M_PI * 25 * 11.5 + M_PI * 0.5 / 3 * (25 + 22.5 + 20.25);
+        std::printf("Passungstest: Volumen %.1f (ohne Ziffern %.1f)\n", volume(ft.shape), expect);
+        CHECK(volume(ft.shape) < expect && volume(ft.shape) > expect - 60);
+        CHECK(std::abs(fw::fitTestClearance(3) - 0.3) < 1e-9);
+        CHECK(fw::slice(ft.shape, ft.profile).ok);
+    }
     // Temperaturturm 220 -> 190 in 5er-Schritten: 7 Bloecke
     const auto tt = fw::temperatureTower(pp, 220, 190, 5);
     CHECK(tt.sections.size() == 7);
@@ -2022,6 +2094,7 @@ int main()
     testThinWalls();
     testWorkFeatures();
     testThread();
+    testFits();
     testPlacement();
     testSplit();
     testBranchedProfile();

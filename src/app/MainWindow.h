@@ -98,6 +98,7 @@ private:
     void cmdMirror();
     void cmdShell();
     void cmdThread();
+    void cmdFit();
     void cmdEmboss();
     void cmdSweep();
     void cmdRib();
