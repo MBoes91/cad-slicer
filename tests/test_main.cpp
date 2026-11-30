@@ -1144,6 +1144,45 @@ static void testOverhangs()
     CHECK(countOverhang(off).first == 0);
 }
 
+static void testIroning()
+{
+    // Stufe: unten 40x20x5, oben 20x20x5 -> zwei Oberseiten (z=5 rechts, z=10)
+    const TopoDS_Shape body = BRepAlgoAPI_Fuse(BRepPrimAPI_MakeBox(40, 20, 5).Shape(),
+                                               BRepPrimAPI_MakeBox(gp_Pnt(0, 0, 5), 20, 20, 5).Shape()).Shape();
+    fw::PrinterProfile pp;
+    auto ironLayers = [&](int mode, double* len) {
+        pp.ironingMode = mode;
+        const auto r = fw::slice(body, pp);
+        CHECK(r.ok);
+        std::vector<double> zs;
+        *len = 0;
+        for (const auto& L : r.layers) {
+            bool has = false;
+            for (const auto& tp : L.paths)
+                if (tp.type == fw::PathType::Ironing) {
+                    has = true;
+                    for (size_t k = 1; k < tp.points.size(); ++k) *len += std::sqrt(std::pow(tp.points[k].x - tp.points[k - 1].x, 2) + std::pow(tp.points[k].y - tp.points[k - 1].y, 2));
+                }
+            if (has) zs.push_back(L.z);
+        }
+        return std::make_pair(zs, r);
+    };
+    double lenOff = 0, lenAll = 0, lenTop = 0;
+    const auto off = ironLayers(0, &lenOff);
+    const auto all = ironLayers(1, &lenAll);
+    const auto top = ironLayers(2, &lenTop);
+    std::printf("Glaetten: alle %zu Schicht(en) %.0f mm, oberste %zu Schicht(en) %.0f mm\n", all.first.size(), lenAll, top.first.size(), lenTop);
+    CHECK(off.first.empty() && lenOff == 0);
+    CHECK(all.first.size() == 2 && std::abs(all.first[0] - 5.0) < 1e-6 && std::abs(all.first[1] - 10.0) < 1e-6);
+    CHECK(top.first.size() == 2); // die rechte Haelfte bei z=5 ist ebenfalls oberste Flaeche
+    // 0,1 mm Abstand: ca. Flaeche / 0,1 an Weglaenge (2 x 20x20 abzueglich Rand)
+    CHECK(lenAll > 2 * 18 * 18 / 0.1 * 0.8 && lenAll < 2 * 20 * 20 / 0.1 * 1.1);
+    CHECK(all.second.gcode.find(";TYPE:IRONING") != std::string::npos);
+    CHECK(all.second.estimatedSeconds > off.second.estimatedSeconds);
+    // Wenig Material: Filament steigt nur wenig
+    CHECK(all.second.filamentMm - off.second.filamentMm < 0.2 * off.second.filamentMm);
+}
+
 static void testArrange()
 {
     // Vier Quader 60x40x10, einer 150x30x5 (laenger als die halbe Breite), einer zu gross
@@ -1473,6 +1512,7 @@ int main()
     testArrange();
     testBridges();
     testOverhangs();
+    testIroning();
     testWorkFeatures();
     testThread();
     testPlacement();

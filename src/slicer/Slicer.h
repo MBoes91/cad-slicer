@@ -13,7 +13,7 @@
 
 namespace fw {
 
-enum class PathType { Skirt, OuterWall, InnerWall, Solid, Infill, Brim, Support, Bridge };
+enum class PathType { Skirt, OuterWall, InnerWall, Solid, Infill, Brim, Support, Bridge, Ironing };
 
 struct ToolPath {
     PathType type;

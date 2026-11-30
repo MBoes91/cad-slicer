@@ -29,6 +29,7 @@ struct HeightEvent {
 enum class InfillPattern { Lines, Grid };
 enum class SeamPosition { Nearest, Rear };
 enum class SupportMode { None, Everywhere, BuildPlateOnly };
+enum class IroningMode { Off, AllTops, TopmostOnly };
 
 // Drucker- und Druckeinstellungen. Standardwerte: Creality Ender 3 V2
 // (Marlin, Bowden-Extruder, 0,4-mm-Duese) mit PLA.
@@ -124,6 +125,12 @@ struct PrinterProfile {
     int supportZGapLayers = 1;
     double supportSpeed = 50.0;
     double supportMinArea = 1.0;       // mm2
+
+    // Glaetten (Ironing): Oberseiten mit der heissen Duese und wenig Material nachfahren
+    int ironingMode = static_cast<int>(IroningMode::Off);
+    double ironingFlowPercent = 12.0;  // % einer normalen Linie
+    double ironingSpacing = 0.1;       // mm
+    double ironingSpeed = 15.0;        // mm/s
 
     // Ueberhaenge: Wandabschnitte, die steiler als overhangAngle ueber die Schicht darunter ragen
     bool overhangDetect = true;

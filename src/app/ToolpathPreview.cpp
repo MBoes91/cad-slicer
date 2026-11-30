@@ -21,6 +21,7 @@ Quantity_Color colorFor(fw::PathType t, bool current)
     case fw::PathType::Solid: return c(0.75, 0.30, 0.75);
     case fw::PathType::Infill: return c(0.20, 0.65, 0.35);
     case fw::PathType::Bridge: return c(0.25, 0.45, 0.95);
+    case fw::PathType::Ironing: return c(0.92, 0.90, 0.98);
     }
     return c(1, 1, 1);
 }
@@ -47,12 +48,14 @@ void ToolpathPreview::Compute(const Handle(PrsMgr_PresentationManager)&,
             const Quantity_Color over(1.0 * k0, 0.85 * k0, 0.10 * k0, Quantity_TOC_sRGB); // Ueberhang: gelb
             const size_t n = tp.points.size();
             const size_t segs = tp.closed ? n : n - 1;
+            // Glaettbahnen liegen auf derselben Hoehe wie die Deckschicht: leicht anheben, damit sie sichtbar sind
+            const double z = L.z + (tp.type == fw::PathType::Ironing ? 0.05 : 0.0);
             for (size_t k = 0; k < segs; ++k) {
                 const auto& a = tp.points[k];
                 const auto& b = tp.points[(k + 1) % n];
                 const bool o = k < tp.overhang.size() && tp.overhang[k];
-                arr->AddVertex(gp_Pnt(a.x, a.y, L.z), o ? over : col);
-                arr->AddVertex(gp_Pnt(b.x, b.y, L.z), o ? over : col);
+                arr->AddVertex(gp_Pnt(a.x, a.y, z), o ? over : col);
+                arr->AddVertex(gp_Pnt(b.x, b.y, z), o ? over : col);
             }
         }
     }

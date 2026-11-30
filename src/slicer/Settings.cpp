@@ -169,6 +169,14 @@ const std::vector<SettingDef>& settingDefs()
         D("support_min_area", "Stützen", "Kleinste Stützfläche", &P::supportMinArea, 0, 50, "mm²", true,
           "Kleinere Überhangflächen werden nicht gestützt."),
 
+        C("ironing", "Glätten", "Oberseiten glätten", &P::ironingMode, {"Aus", "Alle Oberseiten", "Nur oberste Fläche"}, false,
+          "Fährt Oberseiten nach dem Drucken noch einmal mit der heißen Düse und sehr wenig Material in engen Bahnen ab. "
+          "Das schließt Rillen und Lücken und gibt glatte, fast glänzende Flächen. Kostet etwas Zeit."),
+        D("ironing_flow", "Glätten", "Fluss beim Glätten", &P::ironingFlowPercent, 0, 50, "%", false,
+          "Anteil einer normalen Linie. Zu viel gibt Wülste, zu wenig lässt Rillen stehen. Üblich: 10 bis 15 %."),
+        D("ironing_spacing", "Glätten", "Linienabstand", &P::ironingSpacing, 0.05, 1.0, "mm", true),
+        D("ironing_speed", "Glätten", "Geschwindigkeit Glätten", &P::ironingSpeed, 5, 100, "mm/s", true),
+
         B("overhang_detect", "Überhänge", "Überhänge langsamer drucken", &P::overhangDetect, false,
           "Wandabschnitte, die über die Schicht darunter hinausragen, werden langsamer und mit voller Kühlung gedruckt. "
           "So hängen steile Überhänge weniger durch und rollen sich nicht auf."),

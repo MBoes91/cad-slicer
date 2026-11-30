@@ -478,6 +478,25 @@ SliceResult slice(const TopoDS_Shape& bodyIn, const PrinterProfile& pp, const Pr
                 fillSparse(zone, m.infillDensity, m.infillPattern);
             }
             fillSparse(sparse, pp.infillDensity, pp.infillPattern);
+
+            // Glaetten: Oberseiten (nicht von der naechsten Schicht bedeckt) eng nachfahren
+            const auto ironing = static_cast<IroningMode>(pp.ironingMode);
+            if (ironing != IroningMode::Off && pp.ironingSpacing > 0.01) {
+                Paths top = i + 1 < n ? boolean(region[i], region[i + 1], ClipperLib::ctDifference) : region[i];
+                if (ironing == IroningMode::TopmostOnly) {
+                    // Nur Flaechen, ueber denen nichts mehr gedruckt wird
+                    for (size_t j = i + 1; j < n && !top.empty(); ++j) top = boolean(top, region[j], ClipperLib::ctDifference);
+                }
+                top = offset(offset(top, -w), w / 2); // schmale Raender weglassen, innerhalb der Aussenwand bleiben
+                Paths big;
+                for (auto& isl : islands(top)) {
+                    double a = 0;
+                    for (const auto& p : isl) a += ClipperLib::Area(p);
+                    if (std::abs(a) / (kScale * kScale) >= 1.0) big.insert(big.end(), isl.begin(), isl.end());
+                }
+                for (auto& l : lineFill(big, pp.ironingSpacing, angle + 90.0))
+                    L.paths.push_back({PathType::Ironing, std::move(l), false});
+            }
         }
 
         // --- Stuetzen fuellen (Linien in gleicher Richtung, damit sie sich stapeln)
@@ -534,8 +553,8 @@ SliceResult slice(const TopoDS_Shape& bodyIn, const PrinterProfile& pp, const Pr
             std::vector<ToolPath> ordered;
             Vec2 pos{g.x(), g.y()};
             const std::vector<PathType> order = pp.outerWallFirst
-                ? std::vector<PathType>{PathType::Skirt, PathType::Brim, PathType::OuterWall, PathType::InnerWall, PathType::Bridge, PathType::Solid, PathType::Infill, PathType::Support}
-                : std::vector<PathType>{PathType::Skirt, PathType::Brim, PathType::InnerWall, PathType::OuterWall, PathType::Bridge, PathType::Solid, PathType::Infill, PathType::Support};
+                ? std::vector<PathType>{PathType::Skirt, PathType::Brim, PathType::OuterWall, PathType::InnerWall, PathType::Bridge, PathType::Solid, PathType::Infill, PathType::Support, PathType::Ironing}
+                : std::vector<PathType>{PathType::Skirt, PathType::Brim, PathType::InnerWall, PathType::OuterWall, PathType::Bridge, PathType::Solid, PathType::Infill, PathType::Support, PathType::Ironing};
             const bool rear = static_cast<SeamPosition>(pp.seamPosition) == SeamPosition::Rear;
             for (PathType t : order) {
                 const bool isWall = t == PathType::OuterWall || t == PathType::InnerWall;
@@ -605,7 +624,7 @@ SliceResult slice(const TopoDS_Shape& bodyIn, const PrinterProfile& pp, const Pr
             int overhangFan = -1; // Lueftereinstellung vor dem aktuellen Ueberhang
             for (const auto& tp : L.paths) {
                 if (firstPath || tp.type != current) {
-                    static const char* names[] = {"SKIRT", "WALL-OUTER", "WALL-INNER", "SKIN", "FILL", "SKIRT", "SUPPORT", "BRIDGE"};
+                    static const char* names[] = {"SKIRT", "WALL-OUTER", "WALL-INNER", "SKIN", "FILL", "SKIRT", "SUPPORT", "BRIDGE", "IRONING"};
                     g.comment(std::string("TYPE:") + names[static_cast<int>(tp.type)]);
                     if (tp.type == PathType::Bridge && g.fan() != pp.bridgeFan) {
                         restoreFan = g.fan();
@@ -626,9 +645,11 @@ SliceResult slice(const TopoDS_Shape& bodyIn, const PrinterProfile& pp, const Pr
                 case PathType::Infill: speed = pp.printSpeed; break;
                 case PathType::Support: speed = pp.supportSpeed; break;
                 case PathType::Bridge: speed = pp.bridgeSpeed; break;
+                case PathType::Ironing: speed = pp.ironingSpeed; break;
                 }
                 if (i == 0) speed = std::min(speed, pp.firstLayerSpeed);
-                const double flow = tp.type == PathType::Bridge ? pp.bridgeFlowPercent / 100.0 : 1.0;
+                const double flow = tp.type == PathType::Bridge ? pp.bridgeFlowPercent / 100.0
+                                   : tp.type == PathType::Ironing ? pp.ironingFlowPercent / 100.0 : 1.0;
 
                 g.travel(tp.points.front().x, tp.points.front().y);
                 const size_t m = tp.points.size();
