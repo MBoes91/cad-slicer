@@ -864,6 +864,86 @@ void MainWindow::cmdCalibrate()
         tabs->addTab(w, makeIcon(Icon::Calibrate), "Fluss");
     }
 
+    // 4. Massstab
+    {
+        auto* w = new QWidget;
+        auto* f = new QFormLayout(w);
+        f->addRow(hint(QString::fromUtf8("Ein beliebiges gedrucktes Teil nachmessen und die echten Maße eintragen – FormWerk rechnet daraus den "
+                                         "Maßstab je Achse. Am genauesten mit dem Maßstab-Kreuz (80 × 80 mm, Turm 20 mm hoch): die Arme an den "
+                                         "Enden messen, nicht am verbreiterten Fuß.")));
+        auto* gen = new QPushButton(QString::fromUtf8("G-Code für das Maßstab-Kreuz speichern …"));
+        auto* prev = new QPushButton("Vorschau");
+        f->addRow(genRow(gen, prev));
+        auto* fromPart = new QPushButton(QString::fromUtf8("Soll-Maße vom aktuellen Bauteil übernehmen"));
+        f->addRow(fromPart);
+        auto* grid = new QGridLayout;
+        grid->addWidget(new QLabel("<b>Achse</b>"), 0, 0);
+        grid->addWidget(new QLabel("<b>Soll</b>"), 0, 1);
+        grid->addWidget(new QLabel("<b>Gemessen</b>"), 0, 2);
+        grid->addWidget(new QLabel(QString::fromUtf8("<b>Neuer Maßstab</b>")), 0, 3);
+        QDoubleSpinBox* soll[3];
+        QDoubleSpinBox* ist[3];
+        QLabel* res[3];
+        const double defaults[3] = {80, 80, 20};
+        const char* axes[3] = {"X", "Y", "Z"};
+        for (int a = 0; a < 3; ++a) {
+            grid->addWidget(new QLabel(axes[a]), a + 1, 0);
+            soll[a] = spinD(0, 1000, defaults[a], 0.1, 2, " mm");
+            ist[a] = spinD(0, 1000, defaults[a], 0.05, 2, " mm");
+            res[a] = new QLabel;
+            grid->addWidget(soll[a], a + 1, 1);
+            grid->addWidget(ist[a], a + 1, 2);
+            grid->addWidget(res[a], a + 1, 3);
+        }
+        f->addRow(grid);
+        auto* apply = new QPushButton(QString::fromUtf8("Übernehmen"));
+        f->addRow(apply);
+        auto current = [this](int a) { return a == 0 ? m_profile.scaleX : a == 1 ? m_profile.scaleY : m_profile.scaleZ; };
+        auto refresh = [=] {
+            for (int a = 0; a < 3; ++a) {
+                const double nv = fw::scaleFromMeasurement(current(a), soll[a]->value(), ist[a]->value());
+                res[a]->setText(QString::fromUtf8("<b>%1 %</b> (bisher %2 %)").arg(nv, 0, 'f', 2).arg(current(a), 0, 'f', 2));
+            }
+        };
+        refresh();
+        for (int a = 0; a < 3; ++a) {
+            connect(soll[a], &QDoubleSpinBox::valueChanged, &dlg, refresh);
+            connect(ist[a], &QDoubleSpinBox::valueChanged, &dlg, refresh);
+        }
+        connect(gen, &QPushButton::clicked, &dlg, [=] { sliceAndSave(fw::scaleCross(m_profile), "massstab-kreuz.gcode"); });
+        connect(prev, &QPushButton::clicked, &dlg, [=] { preview(fw::scaleCross(m_profile)); });
+        connect(fromPart, &QPushButton::clicked, &dlg, [=] {
+            const TopoDS_Shape body = placedPrintBody();
+            if (body.IsNull()) {
+                status->setText(QString::fromUtf8("Es ist noch kein Bauteil vorhanden."));
+                return;
+            }
+            Bnd_Box bx;
+            BRepBndLib::AddOptimal(body, bx, Standard_False, Standard_False);
+            double x0, y0, z0, x1, y1, z1;
+            bx.Get(x0, y0, z0, x1, y1, z1);
+            const double size[3] = {x1 - x0, y1 - y0, z1 - z0};
+            for (int a = 0; a < 3; ++a) {
+                soll[a]->setValue(size[a]);
+                ist[a]->setValue(size[a]);
+            }
+            status->setText(QString::fromUtf8("Soll-Maße aus der Drucklage des Bauteils übernommen. Jetzt die gemessenen Maße eintragen."));
+        });
+        connect(apply, &QPushButton::clicked, &dlg, [=] {
+            double nv[3];
+            for (int a = 0; a < 3; ++a) nv[a] = std::round(fw::scaleFromMeasurement(current(a), soll[a]->value(), ist[a]->value()) * 100) / 100;
+            m_profile.scaleX = nv[0];
+            m_profile.scaleY = nv[1];
+            m_profile.scaleZ = nv[2];
+            saveProfile();
+            for (int a = 0; a < 3; ++a) ist[a]->setValue(soll[a]->value());
+            refresh();
+            status->setText(QString::fromUtf8("Übernommen: Maßstab X %1 %, Y %2 %, Z %3 %. Gilt ab dem nächsten Slicen für alle Teile.")
+                                .arg(nv[0], 0, 'f', 2).arg(nv[1], 0, 'f', 2).arg(nv[2], 0, 'f', 2));
+        });
+        tabs->addTab(w, makeIcon(Icon::Calibrate), QString::fromUtf8("Maßstab"));
+    }
+
     // 4. E-Schritte
     {
         auto* w = new QWidget;

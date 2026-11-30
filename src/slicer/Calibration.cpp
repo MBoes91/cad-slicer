@@ -201,6 +201,32 @@ double flowFromMeasurement(double currentFlowPercent, double expectedWall, doubl
     return currentFlowPercent * expectedWall / measuredWall;
 }
 
+CalibrationPrint scaleCross(const PrinterProfile& base, double size, double height)
+{
+    CalibrationPrint cp;
+    cp.name = "Maßstab-Kreuz";
+    cp.profile = base;
+    const double arm = 10, armH = 4;
+    TopoDS_Shape s = box(0, size / 2 - arm / 2, 0, size, size / 2 + arm / 2, armH);
+    s = fuse(s, box(size / 2 - arm / 2, 0, 0, size / 2 + arm / 2, size, armH));
+    s = fuse(s, box(size / 2 - arm / 2, size / 2 - arm / 2, 0, size / 2 + arm / 2, size / 2 + arm / 2, height));
+    cp.shape = s;
+    cp.profile.infillDensity = std::min(base.infillDensity, 0.15);
+    CalibrationSection sec;
+    sec.z0 = 0;
+    sec.z1 = height;
+    sec.value = size;
+    sec.label = "X/Y " + fmt(size, 0) + " mm, Z " + fmt(height, 0) + " mm";
+    cp.sections.push_back(sec);
+    return cp;
+}
+
+double scaleFromMeasurement(double currentPercent, double nominal, double measured)
+{
+    if (measured <= 1e-6 || nominal <= 1e-6) return currentPercent;
+    return currentPercent * nominal / measured;
+}
+
 double eStepsFromMeasurement(double currentSteps, double requested, double measured)
 {
     if (measured <= 1e-6) return currentSteps;

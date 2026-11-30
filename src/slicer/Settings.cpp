@@ -232,6 +232,12 @@ const std::vector<SettingDef>& settingDefs()
           "Verschiebt alle Außenkonturen: positiv = Teil wird größer, negativ = kleiner. Nur nötig, wenn gemessene "
           "Teile durchgehend zu groß oder zu klein sind."),
 
+        D("scale_x", "Maßgenauigkeit", "Maßstab X", &P::scaleX, 90, 110, "%", false,
+          "Korrektur, wenn gedruckte Teile in X durchgehend zu groß oder zu klein sind. Am einfachsten über "
+          "Prüfen › Kalibrieren › Maßstab: Testteil drucken, Maße eintragen, übernehmen."),
+        D("scale_y", "Maßgenauigkeit", "Maßstab Y", &P::scaleY, 90, 110, "%", false),
+        D("scale_z", "Maßgenauigkeit", "Maßstab Z", &P::scaleZ, 90, 110, "%", false),
+
         I("skirt_loops", "Haftung", "Skirt-Linien", &P::skirtLoops, 0, 20, "", false,
           "Linien um das Teil herum, um die Düse vorzufüllen."),
         D("skirt_distance", "Haftung", "Skirt-Abstand", &P::skirtDistance, 0, 50, "mm"),

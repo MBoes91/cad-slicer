@@ -1539,6 +1539,38 @@ static void testSeamModes()
     for (const auto& p : outerSeams(rp)) CHECK(p.x > cx + 6 && p.y < cy - 6);
 }
 
+static void testScaleCalibration()
+{
+    // Gedruckt mit 100 %, Soll 80, gemessen 79,2 -> 101,01 %; danach mit 101,01 % gedruckt und 80,1 gemessen
+    CHECK(std::abs(fw::scaleFromMeasurement(100, 80, 79.2) - 101.0101) < 1e-3);
+    CHECK(std::abs(fw::scaleFromMeasurement(101.0101, 80, 80.1) - 100.8840) < 1e-3);
+    fw::PrinterProfile pp;
+    pp.skirtLoops = 0;
+    pp.elephantFoot = 0;
+    pp.scaleX = 102;
+    pp.scaleY = 99;
+    pp.scaleZ = 100;
+    const auto r = fw::slice(BRepPrimAPI_MakeBox(50, 40, 10).Shape(), pp);
+    CHECK(r.ok);
+    std::printf("Massstab: Teil %.3f x %.3f x %.3f mm\n", r.sizeX, r.sizeY, r.sizeZ);
+    CHECK(std::abs(r.sizeX - 51) < 0.01 && std::abs(r.sizeY - 39.6) < 0.01 && std::abs(r.sizeZ - 10) < 0.01);
+    double x0 = 1e9, x1 = -1e9;
+    for (const auto& tp : r.layers[10].paths)
+        if (tp.type == fw::PathType::OuterWall) for (const auto& p : tp.points) { x0 = std::min(x0, p.x); x1 = std::max(x1, p.x); }
+    CHECK(std::abs((x1 - x0) - (51 - 0.4)) < 0.02);
+    // Gleichmaessig: exakte Skalierung, auch Z
+    pp.scaleX = pp.scaleY = pp.scaleZ = 101;
+    const auto r2 = fw::slice(BRepPrimAPI_MakeCylinder(10, 20).Shape(), pp);
+    CHECK(r2.ok && std::abs(r2.sizeZ - 20.2) < 0.01 && std::abs(r2.sizeX - 20.2) < 0.01);
+    // Kreuz fuer die Kalibrierung
+    const auto cross = fw::scaleCross(pp);
+    Bnd_Box bb;
+    BRepBndLib::AddOptimal(cross.shape, bb, Standard_False, Standard_False);
+    double a, b, c, d, e, f;
+    bb.Get(a, b, c, d, e, f);
+    CHECK(std::abs(d - a - 80) < 1e-6 && std::abs(e - b - 80) < 1e-6 && std::abs(f - c - 20) < 1e-6);
+}
+
 static void testColorChange()
 {
     fw::PrinterProfile pp;
@@ -1908,6 +1940,7 @@ int main()
     testDimensionalAccuracy();
     testInfillPatterns();
     testSeamModes();
+    testScaleCalibration();
     testWorkFeatures();
     testThread();
     testPlacement();

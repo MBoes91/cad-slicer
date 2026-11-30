@@ -98,6 +98,8 @@ struct PrinterProfile {
     double holeExpansion = 0.1;        // Loecher im Radius um so viel groesser drucken
     double holeMaxDiameter = 30.0;     // nur Loecher bis zu diesem Durchmesser
     double xyCompensation = 0.0;       // Aussenmasse groesser (+) oder kleiner (-)
+    // Massstab je Achse in Prozent (aus gemessenen Teilen, z. B. Schrumpfung oder Riemenspannung)
+    double scaleX = 100.0, scaleY = 100.0, scaleZ = 100.0;
 
     // Waende
     int perimeters = 2;

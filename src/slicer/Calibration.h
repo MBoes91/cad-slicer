@@ -38,6 +38,12 @@ double flowCubeWall(const PrinterProfile& p);
 // Neuer Fluss in Prozent aus der gemessenen Wandstaerke
 double flowFromMeasurement(double currentFlowPercent, double expectedWall, double measuredWall);
 
+// Massstab: Kreuz mit langen Armen in X und Y und einem Turm in der Mitte fuer Z.
+// Soll-Masse: size x size x height (Arme 'size' lang, Turm 'height' hoch).
+CalibrationPrint scaleCross(const PrinterProfile& base, double size = 80, double height = 20);
+// Neuer Massstab in Prozent: mit 'currentPercent' gedruckt, Soll 'nominal', gemessen 'measured'
+double scaleFromMeasurement(double currentPercent, double nominal, double measured);
+
 // E-Schritte: Wenn 'requested' mm angefordert und 'measured' mm eingezogen wurden
 double eStepsFromMeasurement(double currentSteps, double requested, double measured);
 // G-Code, der 'length' mm Filament langsam durch die heisse Duese foerdert

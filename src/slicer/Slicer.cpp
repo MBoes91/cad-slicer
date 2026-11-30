@@ -4,7 +4,10 @@
 #include <clipper.hpp>
 
 #include <BRepBndLib.hxx>
+#include <BRepBuilderAPI_GTransform.hxx>
 #include <BRepBuilderAPI_Transform.hxx>
+#include <gp_GTrsf.hxx>
+#include <gp_Mat.hxx>
 #include <Bnd_Box.hxx>
 #include <Standard_Failure.hxx>
 
@@ -541,8 +544,53 @@ gp_Vec bedPlacement(const TopoDS_Shape& body, const PrinterProfile& pp, double o
     return gp_Vec(pp.bedX / 2 + offX - (x0 + x1) / 2, pp.bedY / 2 + offY - (y0 + y1) / 2, -z0);
 }
 
-SliceResult slice(const TopoDS_Shape& bodyIn, const PrinterProfile& pp, const ProgressFn& progress,
-                  const std::vector<PrintModifier>& modifiers, double offX, double offY)
+namespace {
+SliceResult sliceImpl(const TopoDS_Shape& bodyIn, const PrinterProfile& pp, const ProgressFn& progress,
+                      const std::vector<PrintModifier>& modifiers, double offX, double offY);
+}
+
+TopoDS_Shape scaleShape(const TopoDS_Shape& shape, double fx, double fy, double fz)
+{
+    if (shape.IsNull()) return shape;
+    if (std::abs(fx - fy) < 1e-12 && std::abs(fx - fz) < 1e-12) {
+        if (std::abs(fx - 1) < 1e-12) return shape;
+        gp_Trsf t;
+        t.SetScale(gp_Pnt(0, 0, 0), fx);
+        return BRepBuilderAPI_Transform(shape, t, true).Shape();
+    }
+    gp_GTrsf g;
+    g.SetVectorialPart(gp_Mat(fx, 0, 0, 0, fy, 0, 0, 0, fz));
+    BRepBuilderAPI_GTransform gt(shape, g, true);
+    return gt.Shape();
+}
+
+SliceResult slice(const TopoDS_Shape& bodyRaw, const PrinterProfile& pp, const ProgressFn& progress,
+                  const std::vector<PrintModifier>& modsRaw, double offX, double offY)
+{
+    const double fx = pp.scaleX / 100.0, fy = pp.scaleY / 100.0, fz = pp.scaleZ / 100.0;
+    if (std::abs(fx - 1) < 1e-9 && std::abs(fy - 1) < 1e-9 && std::abs(fz - 1) < 1e-9)
+        return sliceImpl(bodyRaw, pp, progress, modsRaw, offX, offY);
+    // Massstab: Teil und Modifikatoren um den Ursprung skalieren, danach normal slicen
+    TopoDS_Shape scaled;
+    try {
+        scaled = scaleShape(bodyRaw, fx, fy, fz);
+    } catch (...) {
+        SliceResult r;
+        r.error = "Maßstab konnte nicht angewendet werden";
+        return r;
+    }
+    std::vector<PrintModifier> mods = modsRaw;
+    for (auto& m : mods) {
+        m.cx *= fx; m.cy *= fy; m.cz *= fz;
+        m.sx *= m.shape == PrintModifier::Shape::Box ? fx : std::max(fx, fy);
+        m.sy *= fy; m.sz *= fz;
+    }
+    return sliceImpl(scaled, pp, progress, mods, offX, offY);
+}
+
+namespace {
+SliceResult sliceImpl(const TopoDS_Shape& bodyIn, const PrinterProfile& pp, const ProgressFn& progress,
+                      const std::vector<PrintModifier>& modifiers, double offX, double offY)
 {
     SliceResult res;
     auto report = [&](double f) {
@@ -1137,5 +1185,7 @@ SliceResult slice(const TopoDS_Shape& bodyIn, const PrinterProfile& pp, const Pr
     }
     return res;
 }
+
+} // namespace
 
 } // namespace fw

@@ -58,6 +58,8 @@ SliceResult slice(const TopoDS_Shape& body, const PrinterProfile& profile, const
                   const std::vector<PrintModifier>& modifiers = {}, double offsetX = 0, double offsetY = 0);
 
 // Verschiebung, mit der der Slicer das Teil auf das Bett stellt (mittig, Unterseite auf Z=0).
+// Um den Ursprung skalieren (je Achse; gleich = exakt, sonst als Freiform)
+TopoDS_Shape scaleShape(const TopoDS_Shape& shape, double fx, double fy, double fz);
 gp_Vec bedPlacement(const TopoDS_Shape& body, const PrinterProfile& profile, double offsetX = 0, double offsetY = 0);
 
 } // namespace fw
