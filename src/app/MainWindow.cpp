@@ -4772,7 +4772,8 @@ bool MainWindow::writeFile(const QString& path)
     f.write(QByteArray::fromStdString(m_doc.toText(true)));
     m_modified = false;
     updateTitle();
-    for (AssemblyWindow* w : findChildren<AssemblyWindow*>(Qt::FindDirectChildrenOnly)) w->reloadParts();
+    for (QObject* o : children())
+        if (auto* w = dynamic_cast<AssemblyWindow*>(o)) w->reloadParts();
     addRecent(path);
     statusBar()->showMessage(QString("Gespeichert: %1").arg(path), 4000);
     return true;
