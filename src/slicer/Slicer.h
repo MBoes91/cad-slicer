@@ -27,6 +27,8 @@ struct SlicedLayer {
     double height;
     std::vector<ToolPath> paths;
     std::vector<HeightEvent> events; // vor dieser Schicht ausgefuehrt
+    std::vector<Polygon2> travels;   // Leerfahrten (fuer die Vorschau)
+    std::vector<unsigned char> travelRetract; // je Leerfahrt: 1 = mit Rueckzug
 };
 
 struct SliceResult {

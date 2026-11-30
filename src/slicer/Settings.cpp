@@ -161,6 +161,11 @@ const std::vector<SettingDef>& settingDefs()
           "Gegen Fäden. Ender 3 V2 (Bowden): 4 bis 6 mm."),
         D("retract_speed", "Rückzug", "Rückzugsgeschwindigkeit", &P::retractSpeed, 5, 100, "mm/s"),
         D("retract_min_travel", "Rückzug", "Rückzug ab Leerweg", &P::retractMinTravel, 0, 20, "mm", true),
+        B("combing", "Rückzug", "Fahrwege im Teil (Combing)", &P::combing, false,
+          "Leerfahrten bleiben innerhalb des Teils und umfahren Löcher und Aussparungen, statt über die Kante zu fahren. "
+          "Innerhalb des Teils wird nicht zurückgezogen: weniger Fäden, weniger Verschleiß am Filament, schnellerer Druck."),
+        D("comb_max_no_retract", "Rückzug", "Ohne Rückzug bis", &P::combMaxNoRetract, 0, 500, "mm", true,
+          "Längere Fahrwege im Teil ziehen trotzdem zurück. 0 = innerhalb des Teils nie zurückziehen."),
         D("z_hop", "Rückzug", "Z-Sprung", &P::zHop, 0, 5, "mm", true,
           "Hebt die Düse bei Leerfahrten an, damit sie nicht über das Teil kratzt."),
 

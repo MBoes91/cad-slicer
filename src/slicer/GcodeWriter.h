@@ -4,6 +4,8 @@
 
 #include <sstream>
 #include <string>
+#include <utility>
+#include <vector>
 
 namespace fw {
 
@@ -19,6 +21,8 @@ public:
     void setFan(int percent);
     void moveZ(double z);
     void travel(double x, double y);
+    // Leerfahrt ueber Zwischenpunkte innerhalb des Teils, ohne Rueckzug (Combing)
+    void travelInside(const std::vector<std::pair<double, double>>& via);
     void extrudeTo(double x, double y, double speedMmS, double layerHeight, double flowScale = 1.0);
     int fan() const { return m_fan; }
     void retract();

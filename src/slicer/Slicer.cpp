@@ -231,6 +231,60 @@ void addLoops(std::vector<ToolPath>& out, const Paths& paths, PathType type)
         if (p.size() >= 3) out.push_back({type, toPoly(p), true});
 }
 
+// Leerfahrt von a nach b innerhalb der Flaeche comb: gerade, wenn moeglich, sonst an den
+// Konturen entlang um Loecher und Einbuchtungen herum. Liefert false, wenn das nicht geht
+// (Punkte ausserhalb, in verschiedenen Inseln oder unklare Schnitte).
+bool combRoute(const Paths& comb, const std::vector<Polygon2>& loops, const Vec2& a, const Vec2& b, std::vector<Vec2>& route)
+{
+    route.clear();
+    if (comb.empty() || !insideRegion(comb, a) || !insideRegion(comb, b)) return false;
+    struct Hit { double t; size_t loop, edge; Vec2 p; };
+    std::vector<Hit> hits;
+    const double dx = b.x - a.x, dy = b.y - a.y;
+    for (size_t li = 0; li < loops.size(); ++li) {
+        const Polygon2& L = loops[li];
+        const size_t m = L.size();
+        for (size_t k = 0; k < m; ++k) {
+            const Vec2& p = L[k];
+            const Vec2& q = L[(k + 1) % m];
+            const double ex = q.x - p.x, ey = q.y - p.y;
+            const double den = dx * ey - dy * ex;
+            if (std::abs(den) < 1e-12) continue;
+            const double t = ((p.x - a.x) * ey - (p.y - a.y) * ex) / den;
+            const double u = ((p.x - a.x) * dy - (p.y - a.y) * dx) / den;
+            if (t > 1e-9 && t < 1 - 1e-9 && u >= 0 && u < 1)
+                hits.push_back({t, li, k, {a.x + dx * t, a.y + dy * t}});
+        }
+    }
+    if (hits.empty()) { route.push_back(b); return true; }
+    if (hits.size() % 2 != 0) return false;
+    std::sort(hits.begin(), hits.end(), [](const Hit& h1, const Hit& h2) { return h1.t < h2.t; });
+    for (size_t h = 0; h < hits.size(); h += 2) {
+        const Hit& out = hits[h];
+        const Hit& in = hits[h + 1];
+        if (out.loop != in.loop) return false;
+        const Polygon2& L = loops[out.loop];
+        const size_t m = L.size();
+        route.push_back(out.p);
+        if (out.edge != in.edge) {
+            // Vorwaerts: Ecken edge+1 .. in.edge, rueckwaerts: Ecken edge .. in.edge+1
+            std::vector<Vec2> fwd, bwd;
+            for (size_t k = (out.edge + 1) % m;; k = (k + 1) % m) { fwd.push_back(L[k]); if (k == in.edge) break; }
+            for (size_t k = out.edge;; k = (k + m - 1) % m) { bwd.push_back(L[k]); if (k == (in.edge + 1) % m) break; }
+            auto length = [&](const std::vector<Vec2>& pts) {
+                double s = std::sqrt(dist2(out.p, pts.front())) + std::sqrt(dist2(pts.back(), in.p));
+                for (size_t k = 1; k < pts.size(); ++k) s += std::sqrt(dist2(pts[k - 1], pts[k]));
+                return s;
+            };
+            const auto& best = length(fwd) <= length(bwd) ? fwd : bwd;
+            route.insert(route.end(), best.begin(), best.end());
+        }
+        route.push_back(in.p);
+    }
+    route.push_back(b);
+    return true;
+}
+
 // Schichtgrenzen fuer variable Schichthoehe. Je Hoehe wird die flachste schraege Flaeche
 // gesucht; die Stufe h * |nz| darf die erlaubte Abweichung nicht ueberschreiten.
 std::vector<double> adaptiveTops(const std::vector<Triangle>& tris, double sizeZ, const PrinterProfile& pp)
@@ -679,6 +733,39 @@ SliceResult slice(const TopoDS_Shape& bodyIn, const PrinterProfile& pp, const Pr
                 }
             }
 
+            // Combing: Fahrbereich knapp innerhalb der Aussenkontur
+            Paths comb;
+            std::vector<Polygon2> combLoops;
+            if (pp.combing) {
+                comb = offset(region[i], -0.3 * w);
+                ClipperLib::CleanPolygons(comb, 0.05 * kScale);
+                for (const auto& c : comb) combLoops.push_back(toPoly(c));
+            }
+            std::vector<Vec2> route;
+            auto travelTo = [&](const Vec2& target) {
+                const Vec2 from{g.x(), g.y()};
+                if (dist2(from, target) < 1e-8) return;
+                if (!comb.empty() && combRoute(comb, combLoops, from, target, route)) {
+                    double len = 0;
+                    Vec2 prev = from;
+                    for (const auto& v : route) { len += std::sqrt(dist2(prev, v)); prev = v; }
+                    // Lange Wege im Teil: trotzdem zurueckziehen, aber innen bleiben
+                    const bool longWay = pp.combMaxNoRetract > 0 && len > pp.combMaxNoRetract;
+                    if (longWay) g.retract();
+                    std::vector<std::pair<double, double>> via;
+                    for (const auto& v : route) via.emplace_back(v.x, v.y);
+                    g.travelInside(via);
+                    Polygon2 t{from};
+                    t.insert(t.end(), route.begin(), route.end());
+                    L.travels.push_back(std::move(t));
+                    L.travelRetract.push_back(longWay ? 1 : 0);
+                    return;
+                }
+                g.travel(target.x, target.y);
+                L.travels.push_back({from, target});
+                L.travelRetract.push_back(std::sqrt(dist2(from, target)) > pp.retractMinTravel ? 1 : 0);
+            };
+
             PathType current = PathType::Infill;
             bool firstPath = true;
             int restoreFan = -1;
@@ -712,7 +799,16 @@ SliceResult slice(const TopoDS_Shape& bodyIn, const PrinterProfile& pp, const Pr
                 const double flow = tp.type == PathType::Bridge ? pp.bridgeFlowPercent / 100.0
                                    : tp.type == PathType::Ironing ? pp.ironingFlowPercent / 100.0 : 1.0;
 
-                g.travel(tp.points.front().x, tp.points.front().y);
+                // Skirt/Brim liegen ausserhalb des Teils: normale Leerfahrt
+                if (tp.type == PathType::Skirt || tp.type == PathType::Brim) {
+                    if (dist2({g.x(), g.y()}, tp.points.front()) > 1e-8 && g.x() > -999) {
+                        L.travels.push_back({{g.x(), g.y()}, tp.points.front()});
+                        L.travelRetract.push_back(1);
+                    }
+                    g.travel(tp.points.front().x, tp.points.front().y);
+                } else {
+                    travelTo(tp.points.front());
+                }
                 const size_t m = tp.points.size();
                 const size_t segs = tp.closed ? m : m - 1;
                 for (size_t k = 0; k < segs; ++k) {

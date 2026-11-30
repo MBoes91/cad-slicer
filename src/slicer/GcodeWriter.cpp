@@ -126,6 +126,18 @@ void GcodeWriter::travel(double x, double y)
     m_x = x; m_y = y;
 }
 
+void GcodeWriter::travelInside(const std::vector<std::pair<double, double>>& via)
+{
+    for (const auto& [x, y] : via) {
+        const double d = std::hypot(x - m_x, y - m_y);
+        if (d < 1e-4) continue;
+        m_out << std::setprecision(3) << "G0 F" << std::setprecision(0) << m_p.travelSpeed * 60
+              << std::setprecision(3) << " X" << x << " Y" << y << '\n';
+        m_seconds += d / m_p.travelSpeed;
+        m_x = x; m_y = y;
+    }
+}
+
 void GcodeWriter::retract()
 {
     if (m_retracted || m_p.retractLength <= 0) return;

@@ -1215,6 +1215,56 @@ static void testAdaptiveLayers()
     CHECK(c.gcode.find("Variable Schichthoehe") != std::string::npos);
 }
 
+static void testCombing()
+{
+    // U-Form: zwei Arme, dazwischen 20 mm Luft; Fahrwege zwischen den Armen muessen ueber den Steg
+    TopoDS_Shape body = BRepPrimAPI_MakeBox(50, 10, 3).Shape();
+    body = BRepAlgoAPI_Fuse(body, BRepPrimAPI_MakeBox(gp_Pnt(0, 10, 0), 15, 40, 3).Shape()).Shape();
+    body = BRepAlgoAPI_Fuse(body, BRepPrimAPI_MakeBox(gp_Pnt(35, 10, 0), 15, 40, 3).Shape()).Shape();
+    fw::PrinterProfile pp;
+    pp.skirtLoops = 0;
+    pp.combMaxNoRetract = 0;
+    auto count = [](const std::string& g, const std::string& what) {
+        size_t c = 0;
+        for (size_t pos = g.find(what); pos != std::string::npos; pos = g.find(what, pos + 1)) ++c;
+        return c;
+    };
+    const auto with = fw::slice(body, pp);
+    pp.combing = false;
+    const auto without = fw::slice(body, pp);
+    CHECK(with.ok && without.ok);
+    const std::string retract = "G1 F2700 E";
+    const size_t rw = count(with.gcode, retract), ro = count(without.gcode, retract);
+    // Leerfahrten ueber den Luftspalt (x 15..35, y > 10) zaehlen
+    auto crossesGap = [](const std::string& gcode) {
+        std::istringstream in(gcode);
+        std::string line;
+        double x = 0, y = 0;
+        bool crosses = false;
+        while (std::getline(in, line)) {
+            if (line.rfind("G0 ", 0) != 0 && line.rfind("G1 ", 0) != 0) continue;
+            double nx = x, ny = y;
+            const auto px = line.find(" X"), py = line.find(" Y");
+            if (px != std::string::npos) nx = std::stod(line.substr(px + 2));
+            if (py != std::string::npos) ny = std::stod(line.substr(py + 2));
+            if (line.rfind("G0 ", 0) == 0 && px != std::string::npos && line.find(" Z") == std::string::npos) {
+                // Bettkoordinaten: Teil (50 x 50) mittig auf 220 x 220
+                for (double t : {0.25, 0.5, 0.75}) {
+                    const double mx = x + (nx - x) * t - 85, my = y + (ny - y) * t - 85;
+                    if (mx > 15.5 && mx < 34.5 && my > 10.5 && my < 50) crosses = true;
+                }
+            }
+            x = nx; y = ny;
+        }
+        return crosses;
+    };
+    const bool crosses = crossesGap(with.gcode);
+    CHECK(crossesGap(without.gcode)); // Gegenprobe: ohne Combing wird der Spalt ueberfahren
+    std::printf("Combing: %zu Rueckzuege (ohne Combing %zu), Luftspalt gekreuzt: %d\n", rw, ro, crosses ? 1 : 0);
+    CHECK(rw * 3 < ro);
+    CHECK(!crosses);
+}
+
 static void testArrange()
 {
     // Vier Quader 60x40x10, einer 150x30x5 (laenger als die halbe Breite), einer zu gross
@@ -1546,6 +1596,7 @@ int main()
     testOverhangs();
     testIroning();
     testAdaptiveLayers();
+    testCombing();
     testWorkFeatures();
     testThread();
     testPlacement();

@@ -62,4 +62,27 @@ void ToolpathPreview::Compute(const Handle(PrsMgr_PresentationManager)&,
     Handle(Graphic3d_Group) g = prs->NewGroup();
     g->SetGroupPrimitivesAspect(new Graphic3d_AspectLine3d(Quantity_NOC_WHITE, Aspect_TOL_SOLID, 1.5));
     g->AddPrimitiveArray(arr);
+
+    // Leerfahrten der aktuellen Schicht: im Teil (Combing) hellblau, mit Rueckzug dunkelblau
+    if (last >= 0) {
+        const auto& L = m_result.layers[static_cast<size_t>(last)];
+        int nb = 0;
+        for (const auto& t : L.travels) nb += 2 * static_cast<int>(t.size());
+        if (nb > 0) {
+            Handle(Graphic3d_ArrayOfSegments) tr = new Graphic3d_ArrayOfSegments(nb, 0, Graphic3d_ArrayFlags_VertexColor);
+            const Quantity_Color inside(0.55, 0.85, 1.0, Quantity_TOC_sRGB), retract(0.15, 0.25, 0.75, Quantity_TOC_sRGB);
+            const double z = L.z + 0.1;
+            for (size_t k = 0; k < L.travels.size(); ++k) {
+                const auto& t = L.travels[k];
+                const Quantity_Color& c = k < L.travelRetract.size() && L.travelRetract[k] ? retract : inside;
+                for (size_t j = 1; j < t.size(); ++j) {
+                    tr->AddVertex(gp_Pnt(t[j - 1].x, t[j - 1].y, z), c);
+                    tr->AddVertex(gp_Pnt(t[j].x, t[j].y, z), c);
+                }
+            }
+            Handle(Graphic3d_Group) gt = prs->NewGroup();
+            gt->SetGroupPrimitivesAspect(new Graphic3d_AspectLine3d(Quantity_NOC_WHITE, Aspect_TOL_SOLID, 1.0));
+            gt->AddPrimitiveArray(tr);
+        }
+    }
 }

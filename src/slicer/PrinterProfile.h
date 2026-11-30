@@ -116,6 +116,9 @@ struct PrinterProfile {
     double retractSpeed = 45.0;
     double retractMinTravel = 1.5;
     double zHop = 0.0;
+    // Fahrwege innerhalb des Teils (Combing): kein Rueckzug, keine Faeden auf der Oberflaeche
+    bool combing = true;
+    double combMaxNoRetract = 30.0;    // mm; laengere Fahrwege im Teil ziehen trotzdem zurueck (0 = immer ohne)
 
     // Haftung
     int skirtLoops = 2;
