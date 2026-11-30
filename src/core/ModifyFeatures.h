@@ -128,6 +128,7 @@ public:
     double spacing2 = 20;
     // Rund: Achse durch den Ursprung
     WorldAxis axis = WorldAxis::Z;
+    FeaturePtr workAxis;   // Arbeitsachse statt Ursprungsachse (optional)
     int count = 6;
     double angle = 360;
 
@@ -145,6 +146,7 @@ public:
 
     std::vector<FeaturePtr> sources;
     int plane = 2; // 0 = XY, 1 = XZ, 2 = YZ
+    FeaturePtr workPlane;  // Arbeitsebene statt Ursprungsebene (optional)
 };
 
 const char* axisName(WorldAxis a);

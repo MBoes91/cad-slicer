@@ -1,4 +1,5 @@
 #include "core/Sketch.h"
+#include "core/WorkFeatures.h"
 
 #include <BRepAlgoAPI_Cut.hxx>
 #include <BRepAlgoAPI_Splitter.hxx>
@@ -60,6 +61,20 @@ Sketch::Sketch(std::string name, const gp_Ax3& frame)
 {
 }
 
+void Sketch::setWorkPlane(std::shared_ptr<WorkPlaneFeature> wp)
+{
+    m_workPlane = std::move(wp);
+    if (m_workPlane) {
+        m_planeType = SketchPlane::Custom;
+        if (m_workPlane->isValid()) m_frame = m_workPlane->frame();
+    }
+}
+
+bool Sketch::uses(const Feature* o) const
+{
+    return m_workPlane && m_workPlane.get() == o;
+}
+
 gp_Ax3 Sketch::plane() const
 {
     switch (m_planeType) {
@@ -71,7 +86,7 @@ gp_Ax3 Sketch::plane() const
     case SketchPlane::YZ:
         return gp_Ax3(gp_Pnt(m_offset, 0, 0), gp::DX(), gp::DY());
     case SketchPlane::Custom: {
-        gp_Ax3 a = m_frame;
+        gp_Ax3 a = m_workPlane && m_workPlane->isValid() ? m_workPlane->frame() : m_frame;
         if (m_offset != 0.0) a.Translate(gp_Vec(a.Direction()) * m_offset);
         return a;
     }

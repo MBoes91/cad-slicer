@@ -1,4 +1,5 @@
 #include "core/ModifyFeatures.h"
+#include "core/WorkFeatures.h"
 
 #include <BRepAdaptor_Curve.hxx>
 #include <BRepAlgoAPI_Fuse.hxx>
@@ -305,6 +306,7 @@ std::vector<ParamSlot> PatternFeature::params()
 
 bool PatternFeature::uses(const Feature* o) const
 {
+    if (kind == Kind::Circular && workAxis && workAxis.get() == o) return true;
     return std::any_of(sources.begin(), sources.end(), [&](const FeaturePtr& f) { return f.get() == o; });
 }
 
@@ -328,9 +330,11 @@ TopoDS_Shape PatternFeature::apply(const TopoDS_Shape& body) const
         if (count < 2) throw std::runtime_error("Anzahl muss mindestens 2 sein");
         if (angle <= 0 || angle > 360) throw std::runtime_error("Winkel muss zwischen 0 und 360 Grad liegen");
         const double step = std::abs(angle - 360) < 1e-9 ? 360.0 / count : angle / (count - 1);
+        gp_Ax1 ax(gp::Origin(), axisDir(axis));
+        if (workAxis) ax = resolveAxis(GeomRef::workRef(workAxis), body);
         for (int i = 1; i < count; ++i) {
             gp_Trsf t;
-            t.SetRotation(gp_Ax1(gp::Origin(), axisDir(axis)), step * i * M_PI / 180.0);
+            t.SetRotation(ax, step * i * M_PI / 180.0);
             moves.push_back(t);
         }
     }
@@ -348,6 +352,7 @@ TopoDS_Shape PatternFeature::apply(const TopoDS_Shape& body) const
 
 bool MirrorFeature::uses(const Feature* o) const
 {
+    if (workPlane && workPlane.get() == o) return true;
     return std::any_of(sources.begin(), sources.end(), [&](const FeaturePtr& f) { return f.get() == o; });
 }
 
@@ -355,7 +360,8 @@ TopoDS_Shape MirrorFeature::apply(const TopoDS_Shape& body) const
 {
     const gp_Dir n = plane == 0 ? gp::DZ() : plane == 1 ? gp::DY() : gp::DX();
     gp_Trsf t;
-    t.SetMirror(gp_Ax2(gp::Origin(), n));
+    if (workPlane) t.SetMirror(resolvePlane(GeomRef::workRef(workPlane), body).Ax2());
+    else t.SetMirror(gp_Ax2(gp::Origin(), n));
     if (sources.empty()) {
         if (body.IsNull()) throw std::runtime_error("Kein Koerper zum Spiegeln");
         return combine(body, moved(body, t), BooleanOp::Join);

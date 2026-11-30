@@ -10,6 +10,8 @@
 
 namespace fw {
 
+class WorkPlaneFeature;
+
 // Custom: beliebige Ebene (z. B. auf einer Bauteilflaeche), Lage in frame()
 enum class SketchPlane { XY, XZ, YZ, Custom };
 
@@ -33,6 +35,10 @@ public:
     void setOffset(double o) { m_offset = o; }
     gp_Ax3 plane() const;
     const gp_Ax3& frame() const { return m_frame; }
+    // Skizze auf einer Arbeitsebene: Lage folgt der Ebene (frame() bleibt als Rueckfall)
+    void setWorkPlane(std::shared_ptr<WorkPlaneFeature> wp);
+    const std::shared_ptr<WorkPlaneFeature>& workPlane() const { return m_workPlane; }
+    bool uses(const Feature* o) const override;
 
     SketchGeometry& geometry() { return m_geo; }
     const SketchGeometry& geometry() const { return m_geo; }
@@ -71,6 +77,7 @@ private:
     SketchPlane m_planeType;
     double m_offset;
     gp_Ax3 m_frame; // nur fuer SketchPlane::Custom
+    std::shared_ptr<WorkPlaneFeature> m_workPlane;
     Visibility m_visibility = Visibility::Auto;
     SketchGeometry m_geo;
 };

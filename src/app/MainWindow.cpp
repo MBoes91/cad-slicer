@@ -12,6 +12,7 @@
 #include "core/Thread.h"
 
 #include <BRepBuilderAPI_MakePolygon.hxx>
+#include <BRepBuilderAPI_MakeEdge.hxx>
 #include <BRepPrimAPI_MakeBox.hxx>
 #include <BRepPrimAPI_MakeCylinder.hxx>
 #include <BRepPrimAPI_MakeCone.hxx>
@@ -56,6 +57,7 @@
 #include <QGridLayout>
 #include <QMenu>
 #include <tuple>
+#include <cstdio>
 #include <QMessageBox>
 #include <QPainter>
 #include <QPainterPath>
@@ -593,8 +595,26 @@ void MainWindow::buildRibbon()
     aRectPat->setToolTip("Rechteckige Anordnung (Ctrl+Shift+R)");
     aCircPat->setToolTip("Runde Anordnung (Ctrl+Shift+O)");
     m_actHole = aHole; m_actFillet = aFillet; m_actChamfer = aChamfer;
+    // Arbeitselemente: Pfeil am Knopf waehlt die Art
+    auto* aWorkPlane = act("Ebene", Icon::WorkPlane, {}, [this] { cmdWorkPlane(0); });
+    aWorkPlane->setToolTip(QString::fromUtf8("Arbeitsebene: Versatz, Winkel oder Mittelebene – für Skizzen und Spiegeln"));
+    {
+        auto* menu = new QMenu(this);
+        menu->addAction(makeIcon(Icon::WorkPlane), QString::fromUtf8("Versatz von Ebene"), this, [this] { cmdWorkPlane(0); });
+        menu->addAction(makeIcon(Icon::WorkPlane), QString::fromUtf8("Winkel zur Ebene (um Achse oder Kante)"), this, [this] { cmdWorkPlane(1); });
+        menu->addAction(makeIcon(Icon::WorkPlane), QString::fromUtf8("Mittelebene zwischen zwei Ebenen"), this, [this] { cmdWorkPlane(2); });
+        aWorkPlane->setMenu(menu);
+    }
+    auto* aWorkAxis = act("Achse", Icon::WorkAxis, {}, [this] { cmdWorkAxis(0); });
+    aWorkAxis->setToolTip(QString::fromUtf8("Arbeitsachse: durch Zylinder, Kante oder als Schnitt zweier Ebenen – für runde Muster"));
+    {
+        auto* menu = new QMenu(this);
+        menu->addAction(makeIcon(Icon::WorkAxis), QString::fromUtf8("Durch Zylinder, Kante oder Achse"), this, [this] { cmdWorkAxis(0); });
+        menu->addAction(makeIcon(Icon::WorkAxis), QString::fromUtf8("Schnittlinie zweier Ebenen"), this, [this] { cmdWorkAxis(1); });
+        aWorkAxis->setMenu(menu);
+    }
     auto* aPrintEnv = act("3D-Druck", Icon::PrintEnv, {}, [this] { enterPrintEnvironment(); });
-    for (QAction* a : {aSketch, aExtrude, aRevolve, aHole, aFillet, aChamfer, aShell, aThread, aRectPat, aCircPat, aMirror})
+    for (QAction* a : {aSketch, aExtrude, aRevolve, aHole, aFillet, aChamfer, aShell, aThread, aRectPat, aCircPat, aMirror, aWorkPlane, aWorkAxis})
         connect(a, &QAction::triggered, this, [this, a] { m_lastCommand = a; });
     aPrintEnv->setToolTip(QString::fromUtf8("3D-Druck-Umgebung: Druckeinstellungen, Modifikatoren, Slicen, G-Code"));
 
@@ -654,8 +674,8 @@ void MainWindow::buildRibbon()
 
     m_modelActions = {aZone, aEnforce, aBlock, aSketch, aExtrude, aRevolve, aHole, aSlice, m_previewAction, aSave,
                       aSettings, aEvent, aPrintEnv, aMeasure, aUpdate, aExitPrint, aParams,
-                      aFillet, aChamfer, aShell, aThread, aRectPat, aCircPat, aMirror};
-    m_docActions = {aSketch, aExtrude, aRevolve, aHole, aFillet, aChamfer, aShell, aThread, aRectPat, aCircPat, aMirror, aPrintEnv, aMeasure, aUpdate, aHome, aFit, aPrev, aPan, aZoom, aOrbit,
+                      aFillet, aChamfer, aShell, aThread, aRectPat, aCircPat, aMirror, aWorkPlane, aWorkAxis};
+    m_docActions = {aSketch, aExtrude, aRevolve, aHole, aFillet, aChamfer, aShell, aThread, aRectPat, aCircPat, aMirror, aWorkPlane, aWorkAxis, aPrintEnv, aMeasure, aUpdate, aHome, aFit, aPrev, aPan, aZoom, aOrbit,
                     aTop, aFront, aRight, aSlice, aSave, aEvent, aZone, aEnforce, aBlock, m_previewAction};
 
     // --- Skizze (kontextuelles Register, nur im Skizzenmodus sichtbar)
@@ -844,6 +864,7 @@ void MainWindow::buildRibbon()
     m_modelTabPage = makeRibbonPage({makePanel("Skizze", {aSketch}),
                                      makePanel("Erstellen", {aExtrude, aRevolve}),
                                      makePanel("Ändern", {aHole, aFillet, aChamfer, aShell, aThread}),
+                                     makePanel("Arbeitselemente", {aWorkPlane, aWorkAxis}),
                                      makePanel("Muster", {aRectPat, aCircPat, aMirror})});
     m_ribbon->addTab(m_modelTabPage, "3D-Modell");
     m_ribbon->addTab(makeRibbonPage({makePanel("Messen", {aMeasure})}), QString::fromUtf8("Prüfen"));
@@ -1008,6 +1029,28 @@ void MainWindow::buildBrowser()
             QAction* vis = menu.addAction("Sichtbarkeit", this, [this, sk, shown] {
                 sk->setVisibility(shown ? fw::Sketch::Visibility::Hidden : fw::Sketch::Visibility::Shown);
                 rebuild();
+            });
+            vis->setCheckable(true);
+            vis->setChecked(shown);
+        }
+        auto wpf = std::dynamic_pointer_cast<fw::WorkPlaneFeature>(f);
+        auto waf = std::dynamic_pointer_cast<fw::WorkAxisFeature>(f);
+        if (wpf && wpf->isValid()) {
+            menu.addAction(makeIcon(Icon::Sketch), "Neue Skizze", this, [this, wpf] {
+                auto s = std::make_shared<fw::Sketch>(m_doc.nextName("Skizze"), wpf->frame());
+                s->setWorkPlane(wpf);
+                enterSketch(s, true);
+            });
+        }
+        if (wpf || waf) {
+            const bool shown = wpf ? wpf->visible : waf->visible;
+            QAction* vis = menu.addAction("Sichtbarkeit", this, [this, wpf, waf, shown] {
+                if (wpf) wpf->visible = !shown;
+                if (waf) waf->visible = !shown;
+                recordChange();
+                displayModel();
+                refreshBrowser();
+                m_view->redraw();
             });
             vis->setCheckable(true);
             vis->setChecked(shown);
@@ -1192,6 +1235,7 @@ void MainWindow::displayModel()
         m_sketchAis.push_back(a);
     }
 
+    displayWorkFeatures();
     displayModifiers(gp_Vec());
 }
 
@@ -1289,6 +1333,8 @@ void MainWindow::refreshBrowser()
         else if (f->type() == fw::FeatureType::Mirror) icon = Icon::Mirror;
         else if (f->type() == fw::FeatureType::Shell) icon = Icon::Shell;
         else if (f->type() == fw::FeatureType::Thread) icon = Icon::Thread;
+        else if (f->type() == fw::FeatureType::WorkPlane) icon = Icon::WorkPlane;
+        else if (f->type() == fw::FeatureType::WorkAxis) icon = Icon::WorkAxis;
         else if (f->type() == fw::FeatureType::Import) icon = Icon::OpenDoc;
         else if (auto pt = std::dynamic_pointer_cast<fw::PatternFeature>(f))
             icon = pt->kind == fw::PatternFeature::Kind::Circular ? Icon::CircPattern : Icon::RectPattern;
@@ -1366,7 +1412,34 @@ void MainWindow::cmdNewSketch()
         a->SetTransparency(0.72);
         ctx->Display(a, AIS_Shaded, 0, false);
         m_planeAis.push_back(a);
+        m_planeWork.push_back(nullptr);
     }
+    // Arbeitsebenen ebenfalls waehlbar
+    for (const auto& f : m_doc.features()) {
+        auto wp = std::dynamic_pointer_cast<fw::WorkPlaneFeature>(f);
+        if (!wp || !wp->isValid() || m_doc.isAfterEndOfPart(f)) continue;
+        const gp_Ax3& fr = wp->frame();
+        // um die Projektion der Bauteilmitte zentrieren (wie die normale Anzeige)
+        gp_Pnt c = fr.Location();
+        if (!m_doc.body().IsNull()) {
+            Bnd_Box bb;
+            BRepBndLib::Add(m_doc.body(), bb);
+            double x0, y0, z0, x1, y1, z1;
+            bb.Get(x0, y0, z0, x1, y1, z1);
+            const gp_Pnt m((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2);
+            const gp_Vec n(fr.Direction());
+            c = m.Translated(n * -gp_Vec(fr.Location(), m).Dot(n));
+        }
+        const gp_Pln pln(gp_Ax3(c, fr.Direction(), fr.XDirection()));
+        Handle(AIS_Shape) a = new AIS_Shape(BRepBuilderAPI_MakeFace(pln, -half * 0.8, half * 0.8, -half * 0.8, half * 0.8).Face());
+        a->SetColor(Quantity_Color(0.96, 0.55, 0.10, Quantity_TOC_sRGB));
+        a->SetTransparency(0.6);
+        ctx->Display(a, AIS_Shaded, 0, false);
+        m_planeAis.push_back(a);
+        m_planeWork.push_back(wp);
+    }
+    for (auto& a : m_workAis) ctx->Remove(a, false);
+    m_workAis.clear();
     if (!m_bodyAis.IsNull() && ctx->IsDisplayed(m_bodyAis)) {
         ctx->Deactivate(m_bodyAis);
         ctx->Activate(m_bodyAis, AIS_Shape::SelectionMode(TopAbs_FACE));
@@ -1375,7 +1448,7 @@ void MainWindow::cmdNewSketch()
     m_browser->setEnabled(false);
     m_panelCancel->setEnabled(true);
     m_view->setDragHandler({[this](const Handle(AIS_InteractiveObject)& o) { return pickSketchPlane(o); }, {}, {}});
-    statusBar()->showMessage(QString::fromUtf8("2D-Skizze: Ursprungsebene oder ebene Fläche des Bauteils anklicken · Esc bricht ab"));
+    statusBar()->showMessage(QString::fromUtf8("2D-Skizze: Ursprungs- oder Arbeitsebene oder ebene Fläche des Bauteils anklicken · Esc bricht ab"));
     if (m_doc.body().IsNull()) m_view->fitAll(); // leeres Bauteil: auf die Ebenen zoomen
     else m_view->redraw();
 }
@@ -1385,8 +1458,15 @@ bool MainWindow::pickSketchPlane(const Handle(AIS_InteractiveObject)& picked)
     fw::SketchPtr sketch;
     const std::string name = m_doc.nextName("Skizze");
     const fw::SketchPlane types[3] = {fw::SketchPlane::XY, fw::SketchPlane::XZ, fw::SketchPlane::YZ};
-    for (size_t i = 0; i < m_planeAis.size(); ++i)
-        if (picked == m_planeAis[i]) sketch = std::make_shared<fw::Sketch>(name, types[i]);
+    for (size_t i = 0; i < m_planeAis.size(); ++i) {
+        if (picked != m_planeAis[i]) continue;
+        if (i < m_planeWork.size() && m_planeWork[i]) {
+            sketch = std::make_shared<fw::Sketch>(name, m_planeWork[i]->frame());
+            sketch->setWorkPlane(m_planeWork[i]);
+        } else if (i < 3) {
+            sketch = std::make_shared<fw::Sketch>(name, types[i]);
+        }
+    }
 
     const auto& ctx = m_view->context();
     if (!sketch && picked == m_bodyAis && ctx->HasDetectedShape()) {
@@ -1431,6 +1511,8 @@ void MainWindow::endPlanePick()
     const auto& ctx = m_view->context();
     for (auto& a : m_planeAis) ctx->Remove(a, false);
     m_planeAis.clear();
+    m_planeWork.clear();
+    displayWorkFeatures();
     if (!m_bodyAis.IsNull() && ctx->IsDisplayed(m_bodyAis)) {
         ctx->Deactivate(m_bodyAis);
         ctx->Activate(m_bodyAis, 0);
@@ -1687,6 +1769,7 @@ QComboBox* axisCombo(fw::WorldAxis a)
 
 bool MainWindow::buildModifyPanel(const fw::FeaturePtr& f)
 {
+    if (buildWorkPanel(f)) return true;
     const QString name = QString::fromStdString(f->name());
     auto sk = sketches();
     auto featureList = [this](const fw::FeaturePtr& self, const std::vector<fw::FeaturePtr>& chosen) {
@@ -1936,6 +2019,11 @@ bool MainWindow::buildModifyPanel(const fw::FeaturePtr& f)
         if (circ) {
             auto* sec = m_panel->addSection("Platzierung");
             auto* axis = axisCombo(p->axis);
+            const auto waxes = workFeaturesBefore(f, fw::FeatureType::WorkAxis);
+            for (const auto& w : waxes) {
+                axis->addItem(makeIcon(Icon::WorkAxis), QString::fromStdString(w->name()));
+                if (w == p->workAxis) axis->setCurrentIndex(axis->count() - 1);
+            }
             sec->addRow("Drehachse", axis);
             auto* count = new QSpinBox;
             count->setRange(2, 360);
@@ -1943,9 +2031,11 @@ bool MainWindow::buildModifyPanel(const fw::FeaturePtr& f)
             sec->addRow("Anzahl", count);
             auto* angle = paramEdit(f, "angle", p->angle, QString::fromUtf8("°"), evaluator());
             sec->addRow("Winkel", angle);
-            apply = [this, p, f, list, axis, count, angle, checkedFeatures] {
+            apply = [this, p, f, list, axis, count, angle, checkedFeatures, waxes] {
                 p->sources = checkedFeatures(list);
-                p->axis = static_cast<fw::WorldAxis>(axis->currentIndex());
+                const int ai = axis->currentIndex();
+                p->workAxis = ai >= 3 ? waxes[static_cast<size_t>(ai - 3)] : nullptr;
+                if (ai < 3) p->axis = static_cast<fw::WorldAxis>(ai);
                 p->count = count->value();
                 p->angle = angle->value();
                 storeExpr(f, "angle", angle);
@@ -2021,11 +2111,18 @@ bool MainWindow::buildModifyPanel(const fw::FeaturePtr& f)
         auto* plane = new QComboBox;
         plane->addItems({"XY-Ebene", "XZ-Ebene", "YZ-Ebene"});
         plane->setCurrentIndex(mf->plane);
+        const auto wplanes = workFeaturesBefore(f, fw::FeatureType::WorkPlane);
+        for (const auto& w : wplanes) {
+            plane->addItem(makeIcon(Icon::WorkPlane), QString::fromStdString(w->name()));
+            if (w == mf->workPlane) plane->setCurrentIndex(plane->count() - 1);
+        }
         src->addRow("Spiegelebene", plane);
-        auto apply = [this, mf, list, modeGroup, plane, checkedFeatures] {
+        auto apply = [this, mf, list, modeGroup, plane, checkedFeatures, wplanes] {
             const bool body = modeGroup->checkedId() == 1;
             list->setEnabled(!body);
-            mf->plane = plane->currentIndex();
+            const int pi = plane->currentIndex();
+            mf->workPlane = pi >= 3 ? wplanes[static_cast<size_t>(pi - 3)] : nullptr;
+            if (pi < 3) mf->plane = pi;
             if (body) {
                 mf->sources.clear();
             } else {
@@ -2382,6 +2479,7 @@ void MainWindow::beginFeatureEdit(const fw::FeaturePtr& f, bool isNew, const std
     // Ziehpfeil fuer den Extrusionsabstand
     m_view->setDragHandler({
         [this](const Handle(AIS_InteractiveObject)& o) {
+            if (m_refPick) return pickRef(o);
             if (pickPoints()) return pickEdge(o);
             if (regionPicks() && pickRegion(o)) return true;
             if (m_arrowAis.IsNull() || o != m_arrowAis || !m_editDistance) return false;
@@ -2407,10 +2505,17 @@ void MainWindow::previewFeature()
     if (!m_view->context().IsNull()) displayModel();
     auto edgeFeature = std::dynamic_pointer_cast<fw::EdgeFeature>(m_editFeature);
     auto threadFeature = std::dynamic_pointer_cast<fw::ThreadFeature>(m_editFeature);
+    const bool isWork = m_editFeature->type() == fw::FeatureType::WorkPlane || m_editFeature->type() == fw::FeatureType::WorkAxis;
     if (threadFeature && threadFeature->faces.empty()) {
         m_panel->setMessage(QString::fromUtf8("Zylindrische Fläche anklicken: Bolzen (Außengewinde) oder Bohrung (Innengewinde)."), false);
     } else if (!ok && !(edgeFeature && edgeFeature->edges.empty() && m_doc.errorFeature() == m_editFeature)) {
         m_panel->setMessage(QString::fromUtf8("Fehler: %1").arg(QString::fromStdString(m_doc.errorMessage())), true);
+    } else if (isWork) {
+        QString text;
+        if (m_refPick && m_refPickAxis) text = QString::fromUtf8("Zylinderfläche, gerade oder runde Kante anklicken – oder eine Achse oben wählen.");
+        else if (m_refPick) text = QString::fromUtf8("Ebene Fläche anklicken – oder eine Ebene oben wählen.");
+        else text = QString::fromUtf8("Das Arbeitselement ändert den Körper nicht. Skizzen, Spiegeln und runde Muster können es verwenden.");
+        m_panel->setMessage(text, false);
     } else if (std::dynamic_pointer_cast<fw::ExtrudeFeature>(m_editFeature)) {
         m_panel->setMessage(QString::fromUtf8("Tipp: Pfeil im Grafikfenster ziehen, um den Abstand zu ändern."), false);
     } else if (std::dynamic_pointer_cast<fw::EdgeFeature>(m_editFeature)) {
@@ -2436,6 +2541,7 @@ void MainWindow::previewFeature()
     updateArrow();
     if (pickPoints()) showEdgeSelection();
     else if (regionPicks()) showRegionSelection();
+    else if (isWork) showRefSelection();
     if (!m_edgeBaseAis.IsNull() && regionPicks() && ok)
         m_panel->setMessage(QString::fromUtf8("Profilbereiche im Grafikfenster anklicken (blau = gewählt). Pfeil ziehen ändert den Abstand."), false);
     if (m_panelDock->height() < m_panel->sizeHint().height())
@@ -2522,6 +2628,8 @@ void MainWindow::endFeatureEdit(bool accept)
     }
     m_view->clearDragHandler();
     clearEdgeSelection();
+    m_refPick = nullptr;
+    m_refSync = {};
     if (!m_arrowAis.IsNull() && !m_view->context().IsNull()) m_view->context()->Remove(m_arrowAis, false);
     m_arrowAis.Nullify();
     m_editFeature.reset();
@@ -3662,4 +3770,350 @@ void MainWindow::endPlacement(bool accept)
     showSplitView();
     statusBar()->clearMessage();
     m_view->fitAll();
+}
+
+// --- Arbeitselemente -----------------------------------------------------------------
+
+std::vector<fw::FeaturePtr> MainWindow::workFeaturesBefore(const fw::FeaturePtr& f, fw::FeatureType t) const
+{
+    std::vector<fw::FeaturePtr> out;
+    for (const auto& o : m_doc.features()) {
+        if (o == f) break;
+        if (o->type() == t) out.push_back(o);
+    }
+    return out;
+}
+
+void MainWindow::cmdWorkPlane(int kind)
+{
+    if (m_editFeature || m_pickingPlane) return;
+    const std::string backup = m_doc.toText();
+    auto wp = std::make_shared<fw::WorkPlaneFeature>(m_doc.nextName("Arbeitsebene"), static_cast<fw::WorkPlaneFeature::Kind>(kind));
+    if (wp->kind == fw::WorkPlaneFeature::Kind::Midplane) {
+        wp->plane = fw::GeomRef::originRef(2);
+        wp->plane2 = fw::GeomRef::originRef(2);
+    }
+    m_doc.addFeature(wp);
+    m_refPick = m_doc.body().IsNull() ? nullptr : &wp->plane;
+    m_refPickAxis = false;
+    beginFeatureEdit(wp, true, backup);
+}
+
+void MainWindow::cmdWorkAxis(int kind)
+{
+    if (m_editFeature || m_pickingPlane) return;
+    const std::string backup = m_doc.toText();
+    auto wa = std::make_shared<fw::WorkAxisFeature>(m_doc.nextName("Arbeitsachse"), static_cast<fw::WorkAxisFeature::Kind>(kind));
+    if (wa->kind == fw::WorkAxisFeature::Kind::TwoPlanes) {
+        wa->ref = fw::GeomRef::originRef(1);
+        wa->plane2 = fw::GeomRef::originRef(2);
+    }
+    m_doc.addFeature(wa);
+    m_refPick = m_doc.body().IsNull() ? nullptr : &wa->ref;
+    m_refPickAxis = wa->kind == fw::WorkAxisFeature::Kind::Reference;
+    beginFeatureEdit(wa, true, backup);
+}
+
+bool MainWindow::buildWorkPanel(const fw::FeaturePtr& f)
+{
+    auto wp = std::dynamic_pointer_cast<fw::WorkPlaneFeature>(f);
+    auto wa = std::dynamic_pointer_cast<fw::WorkAxisFeature>(f);
+    if (!wp && !wa) return false;
+    const QString name = QString::fromStdString(f->name());
+    const auto planes = workFeaturesBefore(f, fw::FeatureType::WorkPlane);
+    const auto axes = workFeaturesBefore(f, fw::FeatureType::WorkAxis);
+    auto syncs = std::make_shared<std::vector<std::function<void()>>>();
+
+    // Auswahl eines Bezugs: Ursprung, fruehere Arbeitselemente oder Geometrie im Grafikfenster
+    auto refCombo = [this, planes, axes, syncs](fw::GeomRef* slot, bool axis) {
+        auto* c = new QComboBox;
+        auto entries = std::make_shared<std::vector<fw::GeomRef>>();
+        for (int i = 0; i < 3; ++i) entries->push_back(fw::GeomRef::originRef(i));
+        for (const auto& w : axis ? axes : planes) entries->push_back(fw::GeomRef::workRef(w));
+        auto fill = [this, c, entries, slot, axis] {
+            QSignalBlocker b(c);
+            c->clear();
+            for (const auto& e : *entries) {
+                if (e.kind == fw::GeomRef::Kind::Origin)
+                    c->addItem(makeIcon(axis ? Icon::WorkAxis : Icon::WorkPlane),
+                               QString::fromUtf8(axis ? fw::originAxisName(e.origin) : fw::originPlaneName(e.origin)));
+                else
+                    c->addItem(makeIcon(axis ? Icon::WorkAxis : Icon::WorkPlane), QString::fromStdString(e.work->name()));
+            }
+            const bool geo = slot->kind == fw::GeomRef::Kind::Face || slot->kind == fw::GeomRef::Kind::Edge;
+            const QString pickText = axis ? QString::fromUtf8("Kante oder Zylinder im Grafikfenster") : QString::fromUtf8("Fläche im Grafikfenster");
+            c->addItem(makeIcon(Icon::Select), geo ? pickText + QString::fromUtf8(" (gewählt)") : pickText + QString::fromUtf8(" …"));
+            int idx = c->count() - 1;
+            if (!geo)
+                for (size_t i = 0; i < entries->size(); ++i) {
+                    const auto& e = (*entries)[i];
+                    if (e.kind == slot->kind && (e.kind == fw::GeomRef::Kind::Origin ? e.origin == slot->origin : e.work == slot->work))
+                        idx = static_cast<int>(i);
+                }
+            c->setCurrentIndex(idx);
+            QFont font = c->font();
+            font.setBold(m_refPick == slot);
+            c->setFont(font);
+        };
+        fill();
+        syncs->push_back(fill);
+        connect(c, &QComboBox::activated, m_panel, [this, c, entries, slot, axis, syncs](int i) {
+            if (i >= 0 && i < static_cast<int>(entries->size())) {
+                *slot = (*entries)[static_cast<size_t>(i)];
+                if (m_refPick == slot) m_refPick = nullptr;
+            } else {
+                m_refPick = slot;
+                m_refPickAxis = axis;
+            }
+            for (auto& s : *syncs) s();
+            schedulePreview();
+        });
+        return c;
+    };
+
+    if (wp) {
+        m_panel->begin(makeIcon(Icon::WorkPlane), QString::fromUtf8("Arbeitsebene  ›  %1").arg(name));
+        auto* sec = m_panel->addSection("Art");
+        auto* kind = new QComboBox;
+        kind->addItem(makeIcon(Icon::WorkPlane), QString::fromUtf8("Versatz von Ebene"));
+        kind->addItem(makeIcon(Icon::WorkPlane), QString::fromUtf8("Winkel zur Ebene (um Achse)"));
+        kind->addItem(makeIcon(Icon::WorkPlane), QString::fromUtf8("Mittelebene zwischen zwei Ebenen"));
+        kind->setCurrentIndex(static_cast<int>(wp->kind));
+        sec->addRow(kind);
+        auto* in = m_panel->addSection("Bezug");
+        auto* p1 = refCombo(&wp->plane, false);
+        in->addRow("Ebene", p1);
+        auto* p2 = refCombo(&wp->plane2, false);
+        in->addRow("Zweite Ebene", p2);
+        auto* ax = refCombo(&wp->axis, true);
+        in->addRow("Drehachse", ax);
+        auto* beh = m_panel->addSection("Verhalten");
+        auto* dist = paramEdit(f, "d", wp->distance, "mm", evaluator());
+        beh->addRow("Abstand", dist);
+        auto* ang = paramEdit(f, "a", wp->angle, QString::fromUtf8("°"), evaluator());
+        beh->addRow("Winkel", ang);
+        auto* flip = new QCheckBox("Normale umkehren");
+        flip->setChecked(wp->flip);
+        beh->addRow("", flip);
+        auto enable = [wp, p2, ax, dist, ang] {
+            using K = fw::WorkPlaneFeature::Kind;
+            p2->setEnabled(wp->kind == K::Midplane);
+            ax->setEnabled(wp->kind == K::Angle);
+            dist->setEnabled(wp->kind == K::Offset);
+            ang->setEnabled(wp->kind == K::Angle);
+        };
+        enable();
+        auto apply = [this, wp, f, kind, dist, ang, flip, enable] {
+            wp->kind = static_cast<fw::WorkPlaneFeature::Kind>(kind->currentIndex());
+            wp->distance = dist->value();
+            wp->angle = ang->value();
+            wp->flip = flip->isChecked();
+            storeExpr(f, "d", dist);
+            storeExpr(f, "a", ang);
+            enable();
+            schedulePreview();
+        };
+        connect(kind, &QComboBox::currentIndexChanged, m_panel, [this, wp, apply] {
+            // Klicks im Grafikfenster gehen an den ersten Bezug der neuen Art
+            if (m_refPick && m_refPick != &wp->plane) m_refPick = &wp->plane, m_refPickAxis = false;
+            apply();
+            if (m_refSync) m_refSync();
+        });
+        connect(flip, &QCheckBox::toggled, m_panel, apply);
+        for (ValueEdit* e : {dist, ang}) connect(e, &ValueEdit::valueEdited, m_panel, apply);
+        m_editDistance = wp->kind == fw::WorkPlaneFeature::Kind::Offset ? dist : nullptr;
+    } else {
+        m_panel->begin(makeIcon(Icon::WorkAxis), QString::fromUtf8("Arbeitsachse  ›  %1").arg(name));
+        auto* sec = m_panel->addSection("Art");
+        auto* kind = new QComboBox;
+        kind->addItem(makeIcon(Icon::WorkAxis), QString::fromUtf8("Durch Zylinder, Kante oder Achse"));
+        kind->addItem(makeIcon(Icon::WorkAxis), QString::fromUtf8("Schnittlinie zweier Ebenen"));
+        kind->setCurrentIndex(static_cast<int>(wa->kind));
+        sec->addRow(kind);
+        auto* in = m_panel->addSection("Bezug");
+        auto* stack = new QStackedWidget;
+        auto* axisRef = refCombo(&wa->ref, true);
+        auto* planeRef = refCombo(&wa->ref, false);
+        stack->addWidget(axisRef);
+        stack->addWidget(planeRef);
+        stack->setCurrentIndex(static_cast<int>(wa->kind));
+        stack->setFixedHeight(axisRef->sizeHint().height());
+        in->addRow("Bezug", stack);
+        auto* p2 = refCombo(&wa->plane2, false);
+        p2->setEnabled(wa->kind == fw::WorkAxisFeature::Kind::TwoPlanes);
+        in->addRow("Zweite Ebene", p2);
+        auto* beh = m_panel->addSection("Verhalten");
+        auto* flip = new QCheckBox("Richtung umkehren");
+        flip->setChecked(wa->flip);
+        beh->addRow("", flip);
+        auto apply = [this, wa, kind, flip, stack, p2] {
+            const auto k = static_cast<fw::WorkAxisFeature::Kind>(kind->currentIndex());
+            if (k != wa->kind) {
+                // Bezug passend zur Art zuruecksetzen
+                wa->ref = k == fw::WorkAxisFeature::Kind::TwoPlanes ? fw::GeomRef::originRef(1) : fw::GeomRef::originRef(2);
+                m_refPick = m_doc.bodyBefore(wa).IsNull() ? nullptr : &wa->ref;
+                m_refPickAxis = k == fw::WorkAxisFeature::Kind::Reference;
+            }
+            wa->kind = k;
+            wa->flip = flip->isChecked();
+            stack->setCurrentIndex(static_cast<int>(k));
+            p2->setEnabled(k == fw::WorkAxisFeature::Kind::TwoPlanes);
+            if (m_refSync) m_refSync();
+            schedulePreview();
+        };
+        connect(kind, &QComboBox::currentIndexChanged, m_panel, apply);
+        connect(flip, &QCheckBox::toggled, m_panel, apply);
+        m_editDistance = nullptr;
+    }
+    m_refSync = [syncs] { for (auto& s : *syncs) s(); };
+    return true;
+}
+
+void MainWindow::showRefSelection()
+{
+    const auto& ctx = m_view->context();
+    if (ctx.IsNull() || !m_editFeature) return;
+    clearEdgeSelection();
+    const TopoDS_Shape base = m_doc.bodyBefore(m_editFeature);
+    if (base.IsNull()) return;
+    if (!m_bodyAis.IsNull()) ctx->Deactivate(m_bodyAis);
+    m_edgeBaseAis = new AIS_Shape(base);
+    m_edgeBaseAis->SetColor(Quantity_NOC_GRAY30);
+    m_edgeBaseAis->SetWidth(1.5);
+    ctx->Display(m_edgeBaseAis, AIS_WireFrame, AIS_Shape::SelectionMode(TopAbs_FACE), false);
+    if (m_refPick && m_refPickAxis) ctx->Activate(m_edgeBaseAis, AIS_Shape::SelectionMode(TopAbs_EDGE));
+    if (!m_refPick) ctx->Deactivate(m_edgeBaseAis);
+
+    // Gewaehlte Bezugsflaechen und -kanten hervorheben
+    std::vector<const fw::GeomRef*> refs;
+    if (auto wp = std::dynamic_pointer_cast<fw::WorkPlaneFeature>(m_editFeature)) {
+        refs.push_back(&wp->plane);
+        if (wp->kind == fw::WorkPlaneFeature::Kind::Midplane) refs.push_back(&wp->plane2);
+        if (wp->kind == fw::WorkPlaneFeature::Kind::Angle) refs.push_back(&wp->axis);
+    } else if (auto wa = std::dynamic_pointer_cast<fw::WorkAxisFeature>(m_editFeature)) {
+        refs.push_back(&wa->ref);
+        if (wa->kind == fw::WorkAxisFeature::Kind::TwoPlanes) refs.push_back(&wa->plane2);
+    }
+    TopoDS_Compound faces, edges;
+    BRep_Builder bb;
+    bb.MakeCompound(faces);
+    bb.MakeCompound(edges);
+    int nf = 0, ne = 0;
+    for (const fw::GeomRef* r : refs) {
+        if (r->kind == fw::GeomRef::Kind::Face) {
+            const TopoDS_Shape fc = fw::faceAt(base, r->point, 0.5);
+            if (!fc.IsNull()) { bb.Add(faces, fc); ++nf; }
+        } else if (r->kind == fw::GeomRef::Kind::Edge) {
+            const TopoDS_Shape v = BRepBuilderAPI_MakeVertex(r->point).Shape();
+            for (TopExp_Explorer ex(base, TopAbs_EDGE); ex.More(); ex.Next()) {
+                BRepExtrema_DistShapeShape d(v, ex.Current());
+                if (d.IsDone() && d.Value() < 0.5) { bb.Add(edges, ex.Current()); ++ne; break; }
+            }
+        }
+    }
+    if (nf) bb.Add(edges, faces);
+    if (nf || ne) {
+        m_edgeSelAis = new AIS_Shape(edges);
+        m_edgeSelAis->SetColor(Quantity_Color(0.10, 0.45, 0.95, Quantity_TOC_sRGB));
+        m_edgeSelAis->SetTransparency(0.45);
+        m_edgeSelAis->SetWidth(4.0);
+        ctx->Display(m_edgeSelAis, AIS_Shaded, -1, false);
+    }
+}
+
+bool MainWindow::pickRef(const Handle(AIS_InteractiveObject)& picked)
+{
+    const auto& ctx = m_view->context();
+    if (!m_refPick || m_edgeBaseAis.IsNull() || picked != m_edgeBaseAis || !ctx->HasDetectedShape()) return false;
+    const TopoDS_Shape s = ctx->DetectedShape();
+    fw::GeomRef r;
+    if (s.ShapeType() == TopAbs_FACE) {
+        const TopoDS_Face face = TopoDS::Face(s);
+        const GeomAbs_SurfaceType t = BRepAdaptor_Surface(face).GetType();
+        if (!m_refPickAxis && t != GeomAbs_Plane) {
+            statusBar()->showMessage(QString::fromUtf8("Bitte eine ebene Fläche wählen."), 4000);
+            return true;
+        }
+        if (m_refPickAxis && t != GeomAbs_Cylinder && t != GeomAbs_Cone && t != GeomAbs_Plane) {
+            statusBar()->showMessage(QString::fromUtf8("Bitte eine Zylinderfläche, eine gerade oder runde Kante wählen."), 4000);
+            return true;
+        }
+        r = fw::GeomRef::faceRef(fw::facePoint(face));
+    } else if (s.ShapeType() == TopAbs_EDGE && m_refPickAxis) {
+        const TopoDS_Edge e = TopoDS::Edge(s);
+        const GeomAbs_CurveType t = BRepAdaptor_Curve(e).GetType();
+        if (t != GeomAbs_Line && t != GeomAbs_Circle) {
+            statusBar()->showMessage(QString::fromUtf8("Bitte eine gerade oder kreisförmige Kante wählen."), 4000);
+            return true;
+        }
+        r = fw::GeomRef::edgeRef(fw::edgeMidpoint(e));
+    } else {
+        return false;
+    }
+    *m_refPick = r;
+    // Naechster Bezug der Art bekommt die folgenden Klicks
+    if (auto wp = std::dynamic_pointer_cast<fw::WorkPlaneFeature>(m_editFeature)) {
+        if (m_refPick == &wp->plane && wp->kind == fw::WorkPlaneFeature::Kind::Midplane) m_refPick = &wp->plane2;
+        else if (m_refPick == &wp->plane && wp->kind == fw::WorkPlaneFeature::Kind::Angle) m_refPick = &wp->axis, m_refPickAxis = true;
+    } else if (auto wa = std::dynamic_pointer_cast<fw::WorkAxisFeature>(m_editFeature)) {
+        if (m_refPick == &wa->ref && wa->kind == fw::WorkAxisFeature::Kind::TwoPlanes) m_refPick = &wa->plane2;
+    }
+    if (m_refSync) m_refSync();
+    return true; // Vorschau folgt beim Loslassen
+}
+
+void MainWindow::displayWorkFeatures()
+{
+    const auto& ctx = m_view->context();
+    if (ctx.IsNull()) return;
+    for (auto& a : m_workAis) ctx->Remove(a, false);
+    m_workAis.clear();
+
+    gp_Pnt center(0, 0, 0);
+    double half = 20.0;
+    if (!m_doc.body().IsNull()) {
+        Bnd_Box box;
+        BRepBndLib::Add(m_doc.body(), box);
+        if (!box.IsVoid()) {
+            double x0, y0, z0, x1, y1, z1;
+            box.Get(x0, y0, z0, x1, y1, z1);
+            center = gp_Pnt((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2);
+            half = std::max(15.0, 0.6 * std::max({x1 - x0, y1 - y0, z1 - z0}));
+        }
+    }
+    const Quantity_Color amber(0.96, 0.62, 0.15, Quantity_TOC_sRGB);
+    for (const auto& f : m_doc.features()) {
+        if (m_doc.isAfterEndOfPart(f)) continue;
+        const bool editing = f == m_editFeature;
+        if (auto wp = std::dynamic_pointer_cast<fw::WorkPlaneFeature>(f)) {
+            if ((!wp->visible && !editing) || !wp->isValid()) continue;
+            const gp_Ax3& fr = wp->frame();
+            const gp_Vec n(fr.Direction());
+            const gp_Pnt c = center.Translated(n * -gp_Vec(fr.Location(), center).Dot(n));
+            const gp_Pln pln(gp_Ax3(c, fr.Direction(), fr.XDirection()));
+            Handle(AIS_Shape) a = new AIS_Shape(BRepBuilderAPI_MakeFace(pln, -half, half, -half, half).Face());
+            a->SetColor(amber);
+            a->SetTransparency(editing ? 0.55 : 0.75);
+            a->Attributes()->SetFaceBoundaryDraw(true);
+            a->Attributes()->SetFaceBoundaryAspect(new Prs3d_LineAspect(Quantity_Color(0.70, 0.38, 0.0, Quantity_TOC_sRGB), Aspect_TOL_SOLID, 1.5));
+            ctx->Display(a, AIS_Shaded, -1, false);
+            m_workAis.push_back(a);
+        } else if (auto wa = std::dynamic_pointer_cast<fw::WorkAxisFeature>(f)) {
+            if ((!wa->visible && !editing) || !wa->isValid()) continue;
+            const gp_Ax1& ax = wa->axis();
+            const gp_Vec d(ax.Direction());
+            gp_Pnt c = ax.Location();
+            double len = half * 2;
+            if (wa->displayLength() > 0) len = std::max(10.0, wa->displayLength() * 1.4);
+            else c = ax.Location().Translated(d * gp_Vec(ax.Location(), center).Dot(d));
+            const TopoDS_Edge e = BRepBuilderAPI_MakeEdge(c.Translated(d * (-len / 2)), c.Translated(d * (len / 2))).Edge();
+            Handle(AIS_Shape) a = new AIS_Shape(e);
+            a->SetColor(amber);
+            a->SetWidth(editing ? 3.0 : 2.0);
+            a->Attributes()->WireAspect()->SetTypeOfLine(Aspect_TOL_DOTDASH);
+            a->SetZLayer(Graphic3d_ZLayerId_Topmost);
+            ctx->Display(a, AIS_WireFrame, -1, false);
+            m_workAis.push_back(a);
+        }
+    }
 }

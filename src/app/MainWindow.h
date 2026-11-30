@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/PartDocument.h"
+#include "core/WorkFeatures.h"
 #include "slicer/Slicer.h"
 #include "app/SketchCanvas.h"
 #include "app/PropertyPanel.h"
@@ -94,6 +95,15 @@ private:
     void cmdMirror();
     void cmdShell();
     void cmdThread();
+    // Arbeitselemente
+    void cmdWorkPlane(int kind);
+    void cmdWorkAxis(int kind);
+    bool buildWorkPanel(const fw::FeaturePtr& f);
+    void showRefSelection();
+    bool pickRef(const Handle(AIS_InteractiveObject)& picked);
+    void displayWorkFeatures();
+    // Arbeitselemente vor f (ohne f), nur Ebenen bzw. nur Achsen
+    std::vector<fw::FeaturePtr> workFeaturesBefore(const fw::FeaturePtr& f, fw::FeatureType t) const;
     void cmdImport();
     void cmdExportStep();
     TopoDS_Shape readModelFile(const QString& path);
@@ -211,6 +221,12 @@ private:
     bool m_pickingPlane = false;
     bool m_draggingEnd = false;
     std::vector<Handle(AIS_Shape)> m_planeAis;
+    std::vector<fw::WorkPlanePtr> m_planeWork;   // zu m_planeAis: Arbeitsebene oder leer (Ursprung)
+    std::vector<Handle(AIS_Shape)> m_workAis;
+    // Bezugsauswahl im Grafikfenster fuer Arbeitselemente
+    fw::GeomRef* m_refPick = nullptr;
+    bool m_refPickAxis = false;
+    std::function<void()> m_refSync;
     // Kantenauswahl fuer Rundung/Fase
     Handle(AIS_Shape) m_edgeBaseAis;
     Handle(AIS_Shape) m_edgeSelAis;

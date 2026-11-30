@@ -4,6 +4,7 @@
 #include "core/PartDocument.h"
 #include "core/PrintPlacement.h"
 #include "core/Thread.h"
+#include "core/WorkFeatures.h"
 #include <BRepPrimAPI_MakeCylinder.hxx>
 #include <BRepAlgoAPI_Fuse.hxx>
 #include <BRepAlgoAPI_Cut.hxx>
@@ -19,6 +20,7 @@
 #include <TopoDS.hxx>
 #include <GProp_GProps.hxx>
 
+#include <gp_Lin.hxx>
 #include <cmath>
 #include <filesystem>
 #include <cstdio>
@@ -871,6 +873,118 @@ void testParameters()
     CHECK(doc.errorMessage().find("Zirkelbezug") != std::string::npos);
 }
 
+static void testWorkFeatures()
+{
+    using fw::GeomRef;
+    fw::PartDocument doc;
+    auto sk = std::make_shared<fw::Sketch>("Skizze1", fw::SketchPlane::XY);
+    sk->addRectangle(0, 0, 40, 40);
+    doc.addFeature(sk);
+    doc.addFeature(std::make_shared<fw::ExtrudeFeature>("Extrusion1", sk, 10.0));
+    auto cs = std::make_shared<fw::Sketch>("Skizze2", fw::SketchPlane::XY, 10.0);
+    cs->addCircle(20, 20, 5);
+    doc.addFeature(cs);
+    doc.addFeature(std::make_shared<fw::ExtrudeFeature>("Extrusion2", cs, 10.0));
+
+    // Versatz von der Deckflaeche
+    auto wp1 = std::make_shared<fw::WorkPlaneFeature>("Arbeitsebene1");
+    wp1->plane = GeomRef::faceRef(gp_Pnt(5, 5, 10));
+    wp1->distance = 5;
+    doc.addFeature(wp1);
+    // Mittelebene zwischen linker und rechter Seitenflaeche
+    auto wp2 = std::make_shared<fw::WorkPlaneFeature>("Arbeitsebene2", fw::WorkPlaneFeature::Kind::Midplane);
+    wp2->plane = GeomRef::faceRef(gp_Pnt(0, 20, 5));
+    wp2->plane2 = GeomRef::faceRef(gp_Pnt(40, 20, 5));
+    doc.addFeature(wp2);
+    // XY-Ebene um die X-Achse um 90 Grad gedreht
+    auto wp3 = std::make_shared<fw::WorkPlaneFeature>("Arbeitsebene3", fw::WorkPlaneFeature::Kind::Angle);
+    wp3->plane = GeomRef::originRef(0);
+    wp3->axis = GeomRef::originRef(0);
+    wp3->angle = 90;
+    doc.addFeature(wp3);
+    // Achse durch den Zylinder und Schnitt zweier Ebenen
+    auto wa1 = std::make_shared<fw::WorkAxisFeature>("Arbeitsachse1");
+    wa1->ref = GeomRef::faceRef(gp_Pnt(25, 20, 15));
+    doc.addFeature(wa1);
+    auto wa2 = std::make_shared<fw::WorkAxisFeature>("Arbeitsachse2", fw::WorkAxisFeature::Kind::TwoPlanes);
+    wa2->ref = GeomRef::workRef(wp2);
+    wa2->plane2 = GeomRef::originRef(1);
+    doc.addFeature(wa2);
+    // Skizze auf einer Ebene 20 mm ueber XY, Zapfen oben auf dem Zylinder
+    auto wp4 = std::make_shared<fw::WorkPlaneFeature>("Arbeitsebene4");
+    wp4->plane = GeomRef::originRef(0);
+    wp4->distance = 20;
+    doc.addFeature(wp4);
+    auto top = std::make_shared<fw::Sketch>("Skizze3", fw::SketchPlane::XY);
+    top->setWorkPlane(wp4);
+    top->addCircle(20, 20, 2);
+    doc.addFeature(top);
+    doc.addFeature(std::make_shared<fw::ExtrudeFeature>("Extrusion3", top, 3.0));
+    CHECK(doc.recompute());
+    std::printf("Arbeitselemente: %s\n", doc.errorMessage().c_str());
+
+    CHECK(std::abs(wp1->frame().Location().Z() - 15) < 1e-6 && wp1->frame().Direction().IsParallel(gp::DZ(), 1e-9));
+    CHECK(std::abs(wp2->frame().Location().X() - 20) < 1e-6 && wp2->frame().Direction().IsParallel(gp::DX(), 1e-9));
+    CHECK(wp3->frame().Direction().IsEqual(-gp::DY(), 1e-9));
+    CHECK(wa1->axis().Direction().IsParallel(gp::DZ(), 1e-9));
+    CHECK(wa1->axis().Location().Distance(gp_Pnt(20, 20, 15)) < 1e-6 && std::abs(wa1->displayLength() - 10) < 1e-6);
+    CHECK(wa2->axis().Direction().IsParallel(gp::DZ(), 1e-9));
+    CHECK(gp_Lin(wa2->axis()).Distance(gp_Pnt(20, 0, 0)) < 1e-6);
+    const double v1 = 40.0 * 40 * 10 + M_PI * 25 * 10 + M_PI * 4 * 3;
+    CHECK(std::abs(volume(doc.body()) - v1) < 1.0);
+
+    // Ebene verschieben: Skizze folgt
+    wp4->distance = 25;
+    CHECK(doc.recompute());
+    CHECK(std::abs(top->plane().Location().Z() - 25) < 1e-6);
+    wp4->distance = 20;
+
+    // Benutzte Arbeitsebene laesst sich nicht loeschen
+    CHECK(!doc.removeFeature(wp4));
+    CHECK(!doc.removeFeature(wp2));
+
+    // Ganzen Koerper an einer Ebene 50 mm neben YZ spiegeln -> doppeltes Volumen
+    auto wp5 = std::make_shared<fw::WorkPlaneFeature>("Arbeitsebene5");
+    wp5->plane = GeomRef::originRef(2);
+    wp5->distance = 50;
+    doc.addFeature(wp5);
+    auto m = std::make_shared<fw::MirrorFeature>("Spiegeln1");
+    m->workPlane = wp5;
+    doc.addFeature(m);
+    CHECK(doc.recompute());
+    CHECK(std::abs(volume(doc.body()) - 2 * v1) < 2.0);
+    Bnd_Box bb;
+    BRepBndLib::Add(doc.body(), bb);
+    double x0, y0, z0, x1, y1, z1;
+    bb.Get(x0, y0, z0, x1, y1, z1);
+    CHECK(std::abs(x1 - 100) < 0.1);
+
+    // Rundes Muster um die Zylinderachse: Zapfen 6 mal
+    auto ps = std::make_shared<fw::Sketch>("Skizze4", fw::SketchPlane::XY, 10.0);
+    ps->addCircle(32, 20, 1.5);
+    doc.addFeature(ps);
+    auto boss = std::make_shared<fw::ExtrudeFeature>("Extrusion4", ps, 2.0);
+    doc.addFeature(boss);
+    auto pat = std::make_shared<fw::PatternFeature>("Muster1", fw::PatternFeature::Kind::Circular);
+    pat->sources = {boss};
+    pat->count = 4;
+    pat->workAxis = wa1;
+    doc.addFeature(pat);
+    CHECK(doc.recompute());
+    std::printf("Muster um Arbeitsachse: %s\n", doc.errorMessage().c_str());
+    const double v2 = 2 * v1 + 4 * M_PI * 2.25 * 2;
+    CHECK(std::abs(volume(doc.body()) - v2) < 2.0);
+
+    // Speichern und Laden
+    fw::PartDocument copy;
+    std::string err;
+    CHECK(copy.fromText(doc.toText(), &err));
+    if (!err.empty()) std::printf("%s\n", err.c_str());
+    CHECK(copy.toText() == doc.toText());
+    CHECK(copy.recompute());
+    CHECK(std::abs(volume(copy.body()) - v2) < 2.0);
+}
+
 int main()
 {
     testParameters();
@@ -885,6 +999,7 @@ int main()
     testCancel();
     testSupports();
     testProfilesAndEvents();
+    testWorkFeatures();
     testThread();
     testPlacement();
     testSplit();

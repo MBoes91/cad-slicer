@@ -6,6 +6,7 @@
 
 #include "core/Expression.h"
 #include "core/Thread.h"
+#include "core/WorkFeatures.h"
 
 #include <algorithm>
 #include <functional>
@@ -89,7 +90,12 @@ bool PartDocument::recompute()
     const int end = endOfPart();
     for (int i = 0; i < end; ++i) {
         const FeaturePtr& f = m_features[static_cast<size_t>(i)];
-        if (f->isSuppressed()) continue;
+        if (f->isSuppressed()) {
+            // unterdrueckte Arbeitselemente behalten ihre Lage fuer abhaengige Skizzen
+            if (f->type() == FeatureType::WorkPlane || f->type() == FeatureType::WorkAxis)
+                try { f->apply(body); } catch (...) {}
+            continue;
+        }
         try {
             body = f->apply(body);
         } catch (const Standard_Failure& e) {
@@ -231,6 +237,20 @@ std::string featureList(const std::vector<FeaturePtr>& fs)
     return out;
 }
 
+std::string refText(const GeomRef& r)
+{
+    std::ostringstream o;
+    o.imbue(std::locale::classic());
+    o << std::setprecision(12);
+    switch (r.kind) {
+    case GeomRef::Kind::Origin: o << "o:" << r.origin; break;
+    case GeomRef::Kind::Work: o << "w:" << (r.work ? safeName(r.work->name()) : std::string()); break;
+    case GeomRef::Kind::Face: o << "f:" << r.point.X() << ',' << r.point.Y() << ',' << r.point.Z(); break;
+    case GeomRef::Kind::Edge: o << "e:" << r.point.X() << ',' << r.point.Y() << ',' << r.point.Z(); break;
+    }
+    return o.str();
+}
+
 // Neue Feature-Arten: Werte und Parameter generisch als ;p_<key>= ;x_<key>=
 void writeModifyFeature(std::ostream& o, const FeaturePtr& f, bool embedImports)
 {
@@ -250,6 +270,7 @@ void writeModifyFeature(std::ostream& o, const FeaturePtr& f, bool embedImports)
           << ";s1=" << p->spacing1 << ";use2=" << (p->useDir2 ? 1 : 0) << ";dir2=" << static_cast<int>(p->dir2)
           << ";flip2=" << (p->flip2 ? 1 : 0) << ";n2=" << p->count2 << ";s2=" << p->spacing2
           << ";axis=" << static_cast<int>(p->axis) << ";n=" << p->count << ";angle=" << p->angle;
+        if (p->workAxis) o << ";waxis=" << safeName(p->workAxis->name());
     } else if (auto sh = std::dynamic_pointer_cast<ShellFeature>(f)) {
         o << "shell = " << safeName(f->name()) << ";t=" << sh->thickness << ";outside=" << (sh->outside ? 1 : 0)
           << ";faces=" << pointList(sh->faces);
@@ -263,6 +284,16 @@ void writeModifyFeature(std::ostream& o, const FeaturePtr& f, bool embedImports)
           << ";left=" << (th->leftHand ? 1 : 0) << ";mode=" << static_cast<int>(th->mode) << ";c=" << th->clearance;
     } else if (auto m = std::dynamic_pointer_cast<MirrorFeature>(f)) {
         o << "mirror = " << safeName(f->name()) << ";plane=" << m->plane << ";features=" << featureList(m->sources);
+        if (m->workPlane) o << ";wp=" << safeName(m->workPlane->name());
+    } else if (auto wp = std::dynamic_pointer_cast<WorkPlaneFeature>(f)) {
+        o << "workplane = " << safeName(f->name()) << ";kind=" << static_cast<int>(wp->kind)
+          << ";ref=" << refText(wp->plane) << ";ref2=" << refText(wp->plane2) << ";axis=" << refText(wp->axis)
+          << ";d=" << wp->distance << ";a=" << wp->angle << ";flip=" << (wp->flip ? 1 : 0);
+        if (!wp->visible) o << ";vis=0";
+    } else if (auto wa = std::dynamic_pointer_cast<WorkAxisFeature>(f)) {
+        o << "workaxis = " << safeName(f->name()) << ";kind=" << static_cast<int>(wa->kind)
+          << ";ref=" << refText(wa->ref) << ";ref2=" << refText(wa->plane2) << ";flip=" << (wa->flip ? 1 : 0);
+        if (!wa->visible) o << ";vis=0";
     } else {
         return;
     }
@@ -324,10 +355,12 @@ std::string PartDocument::toText(bool embedImports) const
               << ";offset=" << s->offset();
             if (s->planeType() == SketchPlane::Custom) {
                 const gp_Ax3& f = s->frame();
-                o << ";frame=" << f.Location().X() << ',' << f.Location().Y() << ',' << f.Location().Z() << ','
-                  << f.Direction().X() << ',' << f.Direction().Y() << ',' << f.Direction().Z() << ','
-                  << f.XDirection().X() << ',' << f.XDirection().Y() << ',' << f.XDirection().Z();
+                auto z = [](double v) { return v == 0.0 ? 0.0 : v; };   // kein "-0"
+                o << ";frame=" << z(f.Location().X()) << ',' << z(f.Location().Y()) << ',' << z(f.Location().Z()) << ','
+                  << z(f.Direction().X()) << ',' << z(f.Direction().Y()) << ',' << z(f.Direction().Z()) << ','
+                  << z(f.XDirection().X()) << ',' << z(f.XDirection().Y()) << ',' << z(f.XDirection().Z());
             }
+            if (s->workPlane()) o << ";wp=" << safeName(s->workPlane()->name());
             if (s->visibility() != Sketch::Visibility::Auto) o << ";visible=" << static_cast<int>(s->visibility());
             o << ";suppressed=" << sup << '\n';
             const auto& g = s->geometry();
@@ -435,6 +468,12 @@ bool PartDocument::fromText(const std::string& text, std::string* error)
                 } else {
                     current = std::make_shared<Sketch>(parts.at(0), planeType, num(need(a, "offset")));
                 }
+                if (a.count("wp")) {
+                    auto it = featuresByName.find(a.at("wp"));
+                    auto wp = it == featuresByName.end() ? nullptr : std::dynamic_pointer_cast<WorkPlaneFeature>(it->second);
+                    if (!wp) throw std::invalid_argument("Unbekannte Arbeitsebene: " + a.at("wp"));
+                    current->setWorkPlane(wp);
+                }
                 current->setSuppressed(a.count("suppressed") && a.at("suppressed") == "1");
                 if (a.count("visible")) current->setVisibility(static_cast<Sketch::Visibility>(static_cast<int>(num(a.at("visible")))));
                 sketchesByName[current->name()] = current;
@@ -516,7 +555,7 @@ bool PartDocument::fromText(const std::string& text, std::string* error)
                 }
                 features.push_back(f);
                 featuresByName[f->name()] = f;
-            } else if (key == "hole" || key == "fillet" || key == "chamfer" || key == "pattern" || key == "mirror" || key == "shell" || key == "import" || key == "thread") {
+            } else if (key == "hole" || key == "fillet" || key == "chamfer" || key == "pattern" || key == "mirror" || key == "shell" || key == "import" || key == "thread" || key == "workplane" || key == "workaxis") {
                 const auto a = attrs(parts);
                 auto get = [&](const char* k, double def) { return a.count(k) ? num(a.at(k)) : def; };
                 auto flag = [&](const char* k) { return a.count(k) && a.at(k) == "1"; };
@@ -531,8 +570,51 @@ bool PartDocument::fromText(const std::string& text, std::string* error)
                     }
                     return out;
                 };
+                auto ref = [&](const char* k, GeomRef def) {
+                    if (!a.count(k)) return def;
+                    const std::string t = a.at(k);
+                    if (t.size() < 2 || t[1] != ':') throw std::invalid_argument("Ungueltiger Bezug");
+                    const std::string v = t.substr(2);
+                    if (t[0] == 'o') return GeomRef::originRef(std::clamp(static_cast<int>(num(v)), 0, 2));
+                    if (t[0] == 'w') {
+                        auto it = featuresByName.find(v);
+                        if (it == featuresByName.end()) throw std::invalid_argument("Unbekanntes Arbeitselement: " + v);
+                        return GeomRef::workRef(it->second);
+                    }
+                    const auto c = split(v, ',');
+                    if (c.size() != 3) throw std::invalid_argument("Ungueltiger Bezugspunkt");
+                    const gp_Pnt p(num(c[0]), num(c[1]), num(c[2]));
+                    if (t[0] == 'f') return GeomRef::faceRef(p);
+                    if (t[0] == 'e') return GeomRef::edgeRef(p);
+                    throw std::invalid_argument("Ungueltiger Bezug");
+                };
+                auto work = [&](const char* k) -> FeaturePtr {
+                    if (!a.count(k)) return nullptr;
+                    auto it = featuresByName.find(a.at(k));
+                    if (it == featuresByName.end()) throw std::invalid_argument("Unbekanntes Arbeitselement: " + a.at(k));
+                    return it->second;
+                };
                 FeaturePtr f;
-                if (key == "hole") {
+                if (key == "workplane") {
+                    auto wp = std::make_shared<WorkPlaneFeature>(parts.at(0),
+                        static_cast<WorkPlaneFeature::Kind>(std::clamp(static_cast<int>(get("kind", 0)), 0, 2)));
+                    wp->plane = ref("ref", GeomRef::originRef(0));
+                    wp->plane2 = ref("ref2", GeomRef::originRef(1));
+                    wp->axis = ref("axis", GeomRef::originRef(0));
+                    wp->distance = get("d", 10);
+                    wp->angle = get("a", 45);
+                    wp->flip = flag("flip");
+                    wp->visible = !(a.count("vis") && a.at("vis") == "0");
+                    f = wp;
+                } else if (key == "workaxis") {
+                    auto wa = std::make_shared<WorkAxisFeature>(parts.at(0),
+                        static_cast<WorkAxisFeature::Kind>(std::clamp(static_cast<int>(get("kind", 0)), 0, 1)));
+                    wa->ref = ref("ref", GeomRef::originRef(2));
+                    wa->plane2 = ref("ref2", GeomRef::originRef(1));
+                    wa->flip = flag("flip");
+                    wa->visible = !(a.count("vis") && a.at("vis") == "0");
+                    f = wa;
+                } else if (key == "hole") {
                     auto it = sketchesByName.find(need(a, "sketch"));
                     if (it == sketchesByName.end()) throw std::invalid_argument("Unbekannte Skizze: " + need(a, "sketch"));
                     auto h = std::make_shared<HoleFeature>(parts.at(0), it->second);
@@ -574,6 +656,7 @@ bool PartDocument::fromText(const std::string& text, std::string* error)
                     p->axis = static_cast<WorldAxis>(static_cast<int>(get("axis", 2)));
                     p->count = static_cast<int>(get("n", 6));
                     p->angle = get("angle", 360);
+                    p->workAxis = work("waxis");
                     f = p;
                 } else if (key == "import") {
                     const std::string id = a.count("id") ? a.at("id") : std::string();
@@ -614,6 +697,7 @@ bool PartDocument::fromText(const std::string& text, std::string* error)
                     auto m = std::make_shared<MirrorFeature>(parts.at(0));
                     m->plane = static_cast<int>(get("plane", 2));
                     m->sources = list();
+                    m->workPlane = work("wp");
                     f = m;
                 }
                 f->setSuppressed(flag("suppressed"));

@@ -1118,6 +1118,34 @@ void paint(Icon kind, QPainter& p)
         arcArrow(p, QRectF(10, 6, 44, 16), 200, 150, 3.6);
         break;
     }
+    case Icon::WorkPlane: {
+        // Bernsteinfarbene Arbeitsebene im Abstand ueber einem Koerper
+        const Iso s{QPointF(32, 26), 1.0};
+        shadow(p, s(10, 10, -16) + QPointF(0, 4), 22, 7);
+        isoBox(p, s, 0, 0, -16, 20, 20, 8, kGrey, 1.3);
+        const QPolygonF pl = isoPlane(s, -8, -8, 36, 36, 6);
+        p.setPen(QPen(kAmberDark, 1.8, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        QColor fill = kAmber;
+        fill.setAlpha(150);
+        p.setBrush(fill);
+        p.drawPolygon(pl);
+        p.setPen(QPen(QColor(255, 255, 255, 190), 1.2));
+        p.drawLine(s(-6, -6, 6), s(26, -6, 6));
+        arrow(p, s(10, 10, -8), s(10, 10, 4), 4.0, kSketch);
+        break;
+    }
+    case Icon::WorkAxis: {
+        // Zylinder mit Arbeitsachse
+        shadow(p, {32, 54}, 16, 5);
+        isoCylinder(p, {32, 52}, 12, 30, kGrey, 1.3);
+        p.setPen(QPen(kAmberDark, 4.4, Qt::SolidLine, Qt::RoundCap));
+        p.drawLine(QPointF(32, 6), QPointF(32, 60));
+        p.setPen(QPen(kAmber, 2.6, Qt::DashDotLine, Qt::RoundCap));
+        p.drawLine(QPointF(32, 6), QPointF(32, 60));
+        dot(p, {32, 6}, 3.2);
+        dot(p, {32, 60}, 3.2);
+        break;
+    }
     case Icon::Undo:
     case Icon::Redo: {
         p.save();
