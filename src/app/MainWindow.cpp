@@ -17,6 +17,7 @@
 #include "core/SweepLoft.h"
 #include "core/RibDraft.h"
 #include "core/Fit.h"
+#include "app/DrawingView.h"
 #include "core/Measure.h"
 
 #include <BRepBuilderAPI_MakePolygon.hxx>
@@ -568,6 +569,17 @@ void MainWindow::cmdParameters()
         return;
     }
     rebuild();
+}
+
+void MainWindow::cmdDrawing()
+{
+    if (m_doc.body().IsNull()) {
+        QMessageBox::information(this, "Zeichnung", QString::fromUtf8("Zuerst einen Körper modellieren."));
+        return;
+    }
+    const auto mp = fw::massProperties(m_doc.body(), fw::materialDensity(m_doc.material()));
+    DrawingDialog dlg(m_doc.body(), QString::fromStdString(m_doc.name()), QString::fromStdString(m_doc.material()), mp.mass, this);
+    dlg.exec();
 }
 
 void MainWindow::cmdVariants()
@@ -1473,6 +1485,8 @@ void MainWindow::buildRibbon()
     aParams->setIcon(makeIcon(Icon::Params));
     aParams->setToolTip(QString::fromUtf8("Parameter: Bemaßungen und Werte mit Gleichungen verknüpfen, Benutzerparameter anlegen"));
     m_actParams = aParams;
+    auto* aDrawing = act("Zeichnung", Icon::Drawing, {}, [this] { cmdDrawing(); });
+    aDrawing->setToolTip(QString::fromUtf8("Zeichnung: technische Zeichnung mit Ansichten, verdeckten Kanten, Bemaßung und Schriftfeld – als PDF speichern"));
     auto* aVariants = act("Varianten", Icon::Variants, {}, [this] { cmdVariants(); });
     aVariants->setToolTip(QString::fromUtf8("Varianten: dasselbe Bauteil in mehreren Größen oder Ausführungen (Tabelle wie iParts), alle auf einmal exportieren"));
     aUpdate->setToolTip("Alle Features neu berechnen");
@@ -1537,7 +1551,7 @@ void MainWindow::buildRibbon()
     aBlock->setIcon(modifierIcon(QColor(210, 70, 60)));
 
     m_modelActions = {aZone, aEnforce, aBlock, aSketch, aExtrude, aRevolve, aHole, aSlice, m_previewAction, aSave,
-                      aSettings, aEvent, aPrintEnv, aMeasure, aMeasureTool, aUpdate, aExitPrint, aParams, aVariants,
+                      aSettings, aEvent, aPrintEnv, aMeasure, aMeasureTool, aUpdate, aExitPrint, aParams, aVariants, aDrawing,
                       aFillet, aChamfer, aShell, aThread, aFitAct, aEmboss, aSweep, aLoft, aRib, aDraft, aRectPat, aCircPat, aMirror, aWorkPlane, aWorkAxis};
     m_docActions = {aSketch, aExtrude, aRevolve, aHole, aFillet, aChamfer, aShell, aThread, aFitAct, aEmboss, aSweep, aLoft, aRib, aDraft, aRectPat, aCircPat, aMirror, aWorkPlane, aWorkAxis, aPrintEnv, aMeasure, aMeasureTool, aUpdate, aHome, aFit, aPrev, aPan, aZoom, aOrbit,
                     aTop, aFront, aRight, aSlice, aSave, aEvent, aZone, aEnforce, aBlock, m_previewAction};
@@ -1774,7 +1788,7 @@ void MainWindow::buildRibbon()
     aImportRibbon->setToolTip(QString::fromUtf8("STEP- oder STL-Datei als Körper einfügen"));
     m_modelActions.push_back(aImportRibbon);
     m_docActions.push_back(aImportRibbon);
-    m_ribbon->addTab(makeRibbonPage({makePanel("Aktualisieren", {aUpdate}), makePanel("Parameter", {aParams, aVariants}),
+    m_ribbon->addTab(makeRibbonPage({makePanel("Aktualisieren", {aUpdate}), makePanel("Parameter", {aParams, aVariants}), makePanel("Zeichnung", {aDrawing}),
                                      makePanel("Einfügen", {aImportRibbon})}), "Verwalten");
     m_ribbon->addTab(makeRibbonPage({makePanel("Darstellung", {m_styleShaded, m_styleEdges, m_styleWire, aPersp}),
                                      makePanel("Navigieren", {aPan, aZoom, aOrbit, aFit, aPrev, aHome}),
@@ -1816,12 +1830,13 @@ void MainWindow::buildFileMenu()
     auto* aImport = add(makeIcon(Icon::OpenDoc), "Importieren (STEP, STL) …", {}, [this] { cmdImport(); });
     menu->insertAction(exportMenu->menuAction(), aImport);
     QAction* aGcode = exportMenu->addAction("G-Code …", this, [this] { cmdSaveGcode(); });
+    QAction* aDrawPdf = exportMenu->addAction(makeIcon(Icon::Drawing), "Zeichnung (PDF) …", this, [this] { cmdDrawing(); });
     menu->addSeparator();
     auto* aClose = add(makeIcon(Icon::Close), QString::fromUtf8("Schließen"), QKeySequence("Ctrl+W"), [this] { cmdCloseDoc(); });
     add(QIcon(), "Beenden", QKeySequence("Ctrl+Q"), [this] { close(); });
     fileButton->setMenu(menu);
     updateRecentMenu();
-    for (QAction* a : {aSave, aSaveAs, aStl, aStep, aGcode, aClose}) m_docActions.push_back(a);
+    for (QAction* a : {aSave, aSaveAs, aStl, aStep, aGcode, aDrawPdf, aClose}) m_docActions.push_back(a);
 
     m_undoAction = new QAction(makeIcon(Icon::Undo), QString::fromUtf8("Rückgängig"), this);
     m_undoAction->setShortcut(QKeySequence::Undo);

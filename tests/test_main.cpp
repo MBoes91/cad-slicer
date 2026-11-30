@@ -5,6 +5,7 @@
 #include "core/PrintPlacement.h"
 #include "core/Thread.h"
 #include "core/Fit.h"
+#include "core/Drawing.h"
 #include "core/WorkFeatures.h"
 #include "core/SketchOps.h"
 #include "core/SketchText.h"
@@ -417,6 +418,45 @@ static void testVariants()
     for (auto& r : d2.variants().rows) r.values.push_back("3");
     std::string err;
     CHECK(!d2.applyVariant(0, &err) && err.find("gibtsnicht") != std::string::npos);
+}
+
+static void testDrawing()
+{
+    // Quader 40 x 20 x 10 mit Bohrung Ø8 bei (10, 5) und einem Zapfen Ø6 x 5 oben bei (30, 10)
+    TopoDS_Shape b = BRepPrimAPI_MakeBox(40, 20, 10).Shape();
+    b = BRepAlgoAPI_Cut(b, BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(10, 5, -1), gp::DZ()), 4, 12).Shape()).Shape();
+    b = BRepAlgoAPI_Fuse(b, BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(30, 10, 10), gp::DZ()), 3, 5).Shape()).Shape();
+    const auto a = std::chrono::steady_clock::now();
+    const fw::ProjectedView front = fw::projectView(b, fw::DrawingDir::Front);
+    const fw::ProjectedView top = fw::projectView(b, fw::DrawingDir::Top);
+    const fw::ProjectedView left = fw::projectView(b, fw::DrawingDir::Left);
+    const fw::ProjectedView iso = fw::projectView(b, fw::DrawingDir::Iso);
+    std::printf("Zeichnung: 4 Ansichten in %.0f ms, vorne %zu/%zu Linien, oben %zu Kreise\n",
+                std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - a).count(),
+                front.visible.size(), front.hidden.size(), top.circles.size());
+    // Vorderansicht: 40 breit, 15 hoch (mit Zapfen), Bohrung verdeckt
+    CHECK(std::abs(front.width() - 40) < 1e-3 && std::abs(front.height() - 15) < 1e-3);
+    CHECK(!front.hidden.empty());
+    // Bohrung links: verdeckte Linien bei x = xmin + 6 und + 14
+    bool hole6 = false;
+    for (const auto& l : front.hidden)
+        for (const auto& p : l) hole6 = hole6 || std::abs(p.X() - front.xmin - 6) < 1e-3;
+    CHECK(hole6);
+    // Draufsicht: 40 x 20, zwei Kreise (Bohrung r4, Zapfen r3), Bohrung vorne (kleines y)
+    CHECK(std::abs(top.width() - 40) < 1e-3 && std::abs(top.height() - 20) < 1e-3);
+    CHECK(top.circles.size() == 2);
+    for (const auto& c : top.circles) {
+        if (std::abs(c.r - 4) < 1e-3) CHECK(std::abs(c.cx - top.xmin - 10) < 1e-3 && std::abs(c.cy - top.ymin - 5) < 1e-3);
+        else CHECK(std::abs(c.r - 3) < 1e-3 && std::abs(c.cx - top.xmin - 30) < 1e-3);
+    }
+    // Seitenansicht von links: 20 breit, Bohrung (y = 5) liegt rechts, weil man von links auf -Y nach rechts schaut
+    CHECK(std::abs(left.width() - 20) < 1e-3 && std::abs(left.height() - 15) < 1e-3);
+    bool holeRight = false;
+    for (const auto& l : left.hidden)
+        for (const auto& p : l) holeRight = holeRight || std::abs(left.xmax - p.X() - 1) < 1e-3; // y = 1 (5 - 4)
+    CHECK(holeRight);
+    CHECK(!iso.empty() && iso.circles.empty());
+    CHECK(fw::scaleText(fw::standardScale(300, 120)) == "1:5" && fw::scaleText(fw::standardScale(20, 120)) == "5:1");
 }
 
 static void testRevolve()
@@ -2142,6 +2182,7 @@ int main()
     testThread();
     testFits();
     testVariants();
+    testDrawing();
     testPlacement();
     testSplit();
     testBranchedProfile();

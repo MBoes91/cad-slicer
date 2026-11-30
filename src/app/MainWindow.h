@@ -100,6 +100,7 @@ private:
     void cmdThread();
     void cmdFit();
     void cmdVariants();
+    void cmdDrawing();
     void activateVariant(int row);
     void exportVariants();
     void cmdEmboss();

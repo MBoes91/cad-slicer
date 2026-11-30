@@ -1204,6 +1204,26 @@ void paint(Icon kind, QPainter& p)
         p.drawLine(QPointF(25, 43), QPointF(36, 43));
         break;
     }
+    case Icon::Drawing: {
+        // Zeichnungsblatt mit Schriftfeld und zwei Ansichten
+        shadow(p, {32, 58}, 22, 4);
+        const QRectF sheet(10, 8, 44, 48);
+        p.setPen(QPen(kInk, kPen));
+        p.setBrush(QColor(252, 252, 250));
+        p.drawRect(sheet);
+        p.setBrush(Qt::NoBrush);
+        p.setPen(QPen(kInk, 1.0));
+        p.drawRect(QRectF(13, 11, 38, 42));
+        p.drawRect(QRectF(31, 44, 20, 9));
+        p.drawLine(QPointF(31, 48.5), QPointF(51, 48.5));
+        p.setPen(QPen(kSketch, 2.0, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        p.drawRect(QRectF(17, 15, 14, 10));
+        p.drawRect(QRectF(17, 30, 14, 8));
+        p.drawRect(QRectF(35, 15, 10, 10));
+        p.setPen(QPen(kAmberDark, 1.2, Qt::DashLine));
+        p.drawLine(QPointF(24, 15), QPointF(24, 25));
+        break;
+    }
     case Icon::Variants: {
         // Drei gleiche Teile in den Groessen S, M, L, das mittlere aktiv
         shadow(p, {34, 58}, 28, 5);
