@@ -570,6 +570,68 @@ void MainWindow::cmdParameters()
     rebuild();
 }
 
+void MainWindow::cmdVariants()
+{
+    m_doc.recompute(); // Parameternamen vergeben
+    VariantDialog dlg(m_doc, this);
+    if (dlg.exec() != QDialog::Accepted) return;
+    m_doc.variants() = dlg.table();
+    if (dlg.activateRow() >= 0) activateVariant(dlg.activateRow());
+    else rebuild();
+    if (dlg.exportRequested()) exportVariants();
+}
+
+void MainWindow::activateVariant(int row)
+{
+    const std::string backup = m_doc.toText();
+    std::string err;
+    if (!m_doc.applyVariant(row, &err)) {
+        m_doc.fromText(backup);
+        QMessageBox::warning(this, "Varianten", QString::fromStdString(err));
+        return;
+    }
+    if (!m_doc.recompute() && !m_doc.errorFeature()) {
+        const QString msg = QString::fromStdString(m_doc.errorMessage());
+        m_doc.fromText(backup);
+        rebuild();
+        QMessageBox::warning(this, "Varianten", QString::fromUtf8("Die Variante passt nicht:\n%1").arg(msg));
+        return;
+    }
+    rebuild();
+    statusBar()->showMessage(QString::fromUtf8("Variante „%1“ aktiv").arg(QString::fromStdString(m_doc.variants().rows[static_cast<size_t>(row)].name)), 5000);
+}
+
+void MainWindow::exportVariants()
+{
+    const auto& t = m_doc.variants();
+    if (t.rows.empty()) return;
+    bool ok = false;
+    const QStringList formats{"STL (zum Drucken)", "STEP (für andere CAD-Programme)"};
+    const QString fmt = QInputDialog::getItem(this, "Varianten exportieren", "Format", formats, 0, false, &ok);
+    if (!ok) return;
+    const bool step = fmt == formats[1];
+    const QString dir = QFileDialog::getExistingDirectory(this, QString::fromUtf8("Ordner für die Varianten"));
+    if (dir.isEmpty()) return;
+    const std::string backup = m_doc.toText();
+    QStringList done, failed;
+    QApplication::setOverrideCursor(Qt::WaitCursor);
+    for (size_t i = 0; i < t.rows.size(); ++i) {
+        const QString name = QString::fromStdString(t.rows[i].name);
+        QString file = QString::fromStdString(m_doc.name()) + "-" + name;
+        file.replace(QRegularExpression(QStringLiteral("[\\\\/:*?\"<>|]")), "_");
+        const QString path = QDir(dir).filePath(file + (step ? ".step" : ".stl"));
+        bool good = m_doc.applyVariant(static_cast<int>(i)) && m_doc.recompute() && !m_doc.body().IsNull();
+        if (good) good = step ? m_doc.exportStep(path.toStdString()) : m_doc.exportStl(path.toStdString());
+        (good ? done : failed) << name;
+        m_doc.fromText(backup);
+    }
+    m_doc.recompute();
+    QApplication::restoreOverrideCursor();
+    QString msg = QString::fromUtf8("%1 von %2 Varianten gespeichert in\n%3").arg(done.size()).arg(t.rows.size()).arg(QDir::toNativeSeparators(dir));
+    if (!failed.isEmpty()) msg += QString::fromUtf8("\n\nNicht berechenbar: %1").arg(failed.join(", "));
+    QMessageBox::information(this, "Varianten exportieren", msg);
+}
+
 void MainWindow::cmdMeasure()
 {
     const TopoDS_Shape& body = m_doc.body();
@@ -1411,6 +1473,8 @@ void MainWindow::buildRibbon()
     aParams->setIcon(makeIcon(Icon::Params));
     aParams->setToolTip(QString::fromUtf8("Parameter: Bemaßungen und Werte mit Gleichungen verknüpfen, Benutzerparameter anlegen"));
     m_actParams = aParams;
+    auto* aVariants = act("Varianten", Icon::Variants, {}, [this] { cmdVariants(); });
+    aVariants->setToolTip(QString::fromUtf8("Varianten: dasselbe Bauteil in mehreren Größen oder Ausführungen (Tabelle wie iParts), alle auf einmal exportieren"));
     aUpdate->setToolTip("Alle Features neu berechnen");
 
     // --- Ansicht und Navigation (Kuerzel wie in Inventor)
@@ -1473,7 +1537,7 @@ void MainWindow::buildRibbon()
     aBlock->setIcon(modifierIcon(QColor(210, 70, 60)));
 
     m_modelActions = {aZone, aEnforce, aBlock, aSketch, aExtrude, aRevolve, aHole, aSlice, m_previewAction, aSave,
-                      aSettings, aEvent, aPrintEnv, aMeasure, aMeasureTool, aUpdate, aExitPrint, aParams,
+                      aSettings, aEvent, aPrintEnv, aMeasure, aMeasureTool, aUpdate, aExitPrint, aParams, aVariants,
                       aFillet, aChamfer, aShell, aThread, aFitAct, aEmboss, aSweep, aLoft, aRib, aDraft, aRectPat, aCircPat, aMirror, aWorkPlane, aWorkAxis};
     m_docActions = {aSketch, aExtrude, aRevolve, aHole, aFillet, aChamfer, aShell, aThread, aFitAct, aEmboss, aSweep, aLoft, aRib, aDraft, aRectPat, aCircPat, aMirror, aWorkPlane, aWorkAxis, aPrintEnv, aMeasure, aMeasureTool, aUpdate, aHome, aFit, aPrev, aPan, aZoom, aOrbit,
                     aTop, aFront, aRight, aSlice, aSave, aEvent, aZone, aEnforce, aBlock, m_previewAction};
@@ -1710,7 +1774,7 @@ void MainWindow::buildRibbon()
     aImportRibbon->setToolTip(QString::fromUtf8("STEP- oder STL-Datei als Körper einfügen"));
     m_modelActions.push_back(aImportRibbon);
     m_docActions.push_back(aImportRibbon);
-    m_ribbon->addTab(makeRibbonPage({makePanel("Aktualisieren", {aUpdate}), makePanel("Parameter", {aParams}),
+    m_ribbon->addTab(makeRibbonPage({makePanel("Aktualisieren", {aUpdate}), makePanel("Parameter", {aParams, aVariants}),
                                      makePanel("Einfügen", {aImportRibbon})}), "Verwalten");
     m_ribbon->addTab(makeRibbonPage({makePanel("Darstellung", {m_styleShaded, m_styleEdges, m_styleWire, aPersp}),
                                      makePanel("Navigieren", {aPan, aZoom, aOrbit, aFit, aPrev, aHome}),
@@ -1821,11 +1885,27 @@ void MainWindow::buildBrowser()
     m_browser->setMinimumWidth(240);
 
     connect(m_browser, &QTreeWidget::itemDoubleClicked, this, [this](QTreeWidgetItem* item) {
+        if (item->data(0, Qt::UserRole + 4).isValid()) {
+            const int v = item->data(0, Qt::UserRole + 4).toInt();
+            if (m_editFeature || m_editSketch) return;
+            if (v < 0) cmdVariants();
+            else activateVariant(v - 1);
+            return;
+        }
         if (item->data(0, Qt::UserRole + 1).toBool()) { cmdEditModifier(item->data(0, Qt::UserRole).toInt()); return; }
         if (auto f = featureOf(item)) cmdEditFeature(f);
     });
     connect(m_browser, &QTreeWidget::customContextMenuRequested, this, [this](const QPoint& pos) {
         QTreeWidgetItem* item = m_browser->itemAt(pos);
+        if (item && item->data(0, Qt::UserRole + 4).isValid()) {
+            const int v = item->data(0, Qt::UserRole + 4).toInt();
+            QMenu menu;
+            if (v > 0) menu.addAction(makeIcon(Icon::Variants), "Aktivieren", this, [this, v] { activateVariant(v - 1); });
+            menu.addAction(QString::fromUtf8("Varianten bearbeiten …"), this, [this] { cmdVariants(); });
+            menu.addAction(QString::fromUtf8("Alle Varianten exportieren …"), this, [this] { exportVariants(); });
+            menu.exec(m_browser->viewport()->mapToGlobal(pos));
+            return;
+        }
         if (item && item->data(0, Qt::UserRole + 2).toInt() > 0) {
             const auto plane = static_cast<fw::SketchPlane>(item->data(0, Qt::UserRole + 2).toInt() - 1);
             QMenu menu;
@@ -2130,6 +2210,32 @@ void MainWindow::refreshBrowser()
         if (name == "XY-Ebene") it->setData(0, Qt::UserRole + 2, 1 + static_cast<int>(fw::SketchPlane::XY));
         if (name == "XZ-Ebene") it->setData(0, Qt::UserRole + 2, 1 + static_cast<int>(fw::SketchPlane::XZ));
         if (name == "YZ-Ebene") it->setData(0, Qt::UserRole + 2, 1 + static_cast<int>(fw::SketchPlane::YZ));
+    }
+
+    // Varianten: Doppelklick schaltet um
+    if (!m_doc.variants().empty()) {
+        auto* vn = new QTreeWidgetItem(root, {"Varianten"});
+        vn->setIcon(0, makeIcon(Icon::Variants));
+        vn->setData(0, Qt::UserRole + 4, -1);
+        vn->setToolTip(0, QString::fromUtf8("Doppelklick: Varianten-Tabelle bearbeiten"));
+        const auto& vt = m_doc.variants();
+        for (size_t i = 0; i < vt.rows.size(); ++i) {
+            const bool active = static_cast<int>(i) == vt.active;
+            auto* it = new QTreeWidgetItem(vn, {QString::fromStdString(vt.rows[i].name)});
+            it->setData(0, Qt::UserRole + 4, static_cast<int>(i) + 1);
+            if (active) {
+                it->setIcon(0, makeIcon(Icon::Variants));
+            } else {
+                QPixmap blank(16, 16);
+                blank.fill(Qt::transparent);
+                it->setIcon(0, QIcon(blank));
+            }
+            QFont f = it->font(0);
+            f.setBold(active);
+            it->setFont(0, f);
+            it->setToolTip(0, active ? QString::fromUtf8("Aktive Variante") : QString::fromUtf8("Doppelklick: diese Variante aktivieren"));
+        }
+        vn->setExpanded(true);
     }
 
     // Skizzen werden unter dem Feature einsortiert, das sie verbraucht

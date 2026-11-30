@@ -44,6 +44,32 @@ private:
     int m_userHeader = 0;
 };
 
+// Varianten (iParts): Tabelle mit Parametern bzw. Features als Spalten und einer Zeile je Variante
+class VariantDialog : public QDialog {
+    Q_OBJECT
+public:
+    VariantDialog(const fw::PartDocument& doc, QWidget* parent = nullptr);
+    fw::VariantTable table() const;
+    // Nach OK: diese Zeile aktivieren (-1 = aktive Zeile beibehalten)
+    int activateRow() const { return m_activate; }
+    // Nach OK: alle Varianten exportieren
+    bool exportRequested() const { return m_export; }
+
+private:
+    void addColumn(const fw::VariantColumn& c);
+    void addRow(const QString& name, const std::vector<std::string>& values);
+    void markActive();
+    QString columnTitle(const fw::VariantColumn& c) const;
+    bool validate();
+
+    const fw::PartDocument& m_doc;
+    QTableWidget* m_table;
+    std::vector<fw::VariantColumn> m_cols;
+    int m_active = -1;
+    int m_activate = -1;
+    bool m_export = false;
+};
+
 // Druckeinstellungen: alle Einstellungen nach Gruppen, Profile verwalten,
 // Hoehen-Ereignisse bearbeiten.
 class PrintSettingsDialog : public QDialog {

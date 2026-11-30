@@ -26,6 +26,23 @@ struct ParameterInfo {
     bool user = false;
 };
 
+// Varianten (wie iParts): Tabelle mit einer Zeile je Variante. Spalten sind Parameter
+// (Wert oder Gleichung) oder Features (Wert "1" = berechnet, "0" = unterdrueckt).
+struct VariantColumn {
+    std::string name;
+    bool feature = false;
+};
+struct VariantRow {
+    std::string name;
+    std::vector<std::string> values; // je Spalte
+};
+struct VariantTable {
+    std::vector<VariantColumn> columns;
+    std::vector<VariantRow> rows;
+    int active = -1; // aktive Zeile, -1 = keine
+    bool empty() const { return rows.empty(); }
+};
+
 // Ein Bauteil: geordnete Liste von Features, aus der der Koerper
 // parametrisch neu berechnet wird.
 class PartDocument {
@@ -82,6 +99,14 @@ public:
     int nextParameterIndex() const;
     bool parameterValue(const std::string& name, double& value) const;
 
+    // Varianten
+    VariantTable& variants() { return m_variants; }
+    const VariantTable& variants() const { return m_variants; }
+    // Aktueller Wert einer Spalte (Gleichung bzw. Zahl, bei Features "1"/"0"); leer, wenn unbekannt
+    std::string variantValue(const VariantColumn& c) const;
+    // Werte der Zeile setzen (ohne Neuberechnung); false und Fehler, wenn etwas nicht passt
+    bool applyVariant(int row, std::string* error = nullptr);
+
     // Berechnet den Koerper neu. Gibt false zurueck, wenn ein Feature
     // fehlschlaegt; errorFeature/errorMessage nennen dann die Ursache.
     bool recompute();
@@ -123,6 +148,7 @@ private:
     std::string m_name;
     std::string m_material = "PLA";
     std::vector<UserParameter> m_userParams;
+    VariantTable m_variants;
     std::vector<FeaturePtr> m_features;
     std::vector<PrintModifier> m_modifiers;
     SplitPlan m_split;

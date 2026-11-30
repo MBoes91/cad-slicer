@@ -373,6 +373,52 @@ static void testFits()
     CHECK(f2 && f2->faces.size() == 2 && f2->kind == fw::FitKind::Slide && std::abs(f2->clearance - 0.4) < 1e-9);
 }
 
+static void testVariants()
+{
+    fw::PartDocument doc;
+    doc.userParameters().push_back({"breite", "20", "", 0});
+    auto sk = std::make_shared<fw::Sketch>("Skizze1", fw::SketchPlane::XY);
+    sk->addRectangle(0, 0, 10, 10);
+    doc.addFeature(sk);
+    doc.addFeature(std::make_shared<fw::ExtrudeFeature>("Extrusion1", sk, 5.0));
+    auto pin = std::make_shared<fw::Sketch>("Skizze2", fw::SketchPlane::XY, 5.0);
+    pin->addCircle(5, 5, 2);
+    doc.addFeature(pin);
+    doc.addFeature(std::make_shared<fw::ExtrudeFeature>("Extrusion2", pin, 10.0));
+    doc.assignParameterNames();
+    std::string height;
+    for (const auto& p : doc.parameters())
+        if (p.owner.rfind("Extrusion1:", 0) == 0) height = p.name;
+    CHECK(!height.empty());
+    CHECK(doc.setModelExpression(height, "breite / 4"));
+    CHECK(doc.recompute());
+    CHECK(std::abs(volume(doc.body()) - (500 + M_PI * 4 * 10)) < 0.5);
+
+    auto& t = doc.variants();
+    t.columns = {{height, false}, {"Extrusion2", true}};
+    CHECK(doc.variantValue(t.columns[0]) == "breite / 4" && doc.variantValue(t.columns[1]) == "1");
+    t.rows.push_back({"S", {"2", "0"}});
+    t.rows.push_back({"M", {"breite / 4", "1"}});
+    t.rows.push_back({"L", {"8", ""}});
+    CHECK(doc.applyVariant(0) && doc.recompute());
+    CHECK(std::abs(volume(doc.body()) - 200) < 0.5);
+    CHECK(doc.applyVariant(2) && doc.recompute());
+    CHECK(std::abs(volume(doc.body()) - 800) < 0.5); // leere Zelle: Feature bleibt unterdrueckt
+    CHECK(doc.applyVariant(1) && doc.recompute());
+    CHECK(std::abs(volume(doc.body()) - (500 + M_PI * 4 * 10)) < 0.5);
+    // Speichern und Laden
+    fw::PartDocument d2;
+    CHECK(d2.fromText(doc.toText()));
+    CHECK(d2.variants().rows.size() == 3 && d2.variants().active == 1 && d2.variants().columns.size() == 2);
+    CHECK(d2.variants().columns[1].feature && d2.variants().rows[0].values[1] == "0" && d2.variants().rows[1].values[0] == "breite / 4");
+    CHECK(d2.applyVariant(0) && d2.recompute() && std::abs(volume(d2.body()) - 200) < 0.5);
+    // Unbekannter Parameter
+    d2.variants().columns.push_back({"gibtsnicht", false});
+    for (auto& r : d2.variants().rows) r.values.push_back("3");
+    std::string err;
+    CHECK(!d2.applyVariant(0, &err) && err.find("gibtsnicht") != std::string::npos);
+}
+
 static void testRevolve()
 {
     fw::PartDocument doc;
@@ -2095,6 +2141,7 @@ int main()
     testWorkFeatures();
     testThread();
     testFits();
+    testVariants();
     testPlacement();
     testSplit();
     testBranchedProfile();

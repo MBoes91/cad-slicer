@@ -20,6 +20,7 @@
 #include <QInputDialog>
 #include <QLabel>
 #include <QListWidget>
+#include <QMenu>
 #include <QMessageBox>
 #include <QPlainTextEdit>
 #include <QRegularExpression>
@@ -924,4 +925,215 @@ fw::SplitPlan SplitDialog::plan() const
     p.count = m_count->value();
     p.printPins = m_pins->isChecked();
     return p;
+}
+
+// --- Varianten --------------------------------------------------------------------
+
+VariantDialog::VariantDialog(const fw::PartDocument& doc, QWidget* parent)
+    : QDialog(parent), m_doc(doc), m_table(new QTableWidget)
+{
+    setWindowTitle(QString::fromUtf8("Varianten – %1").arg(QString::fromStdString(doc.name())));
+    auto* top = new QVBoxLayout(this);
+    auto* intro = new QLabel(QString::fromUtf8(
+        "Eine Zeile je Variante (z. B. S, M, L). Spalten sind Parameter – Zahl oder Gleichung – oder Features, "
+        "die in der Variante berechnet (Haken) oder unterdrückt werden. Leere Zellen ändern nichts. "
+        "Doppelklick auf eine Variante im Modellbrowser schaltet um."));
+    intro->setWordWrap(true);
+    top->addWidget(intro);
+
+    auto* bar = new QHBoxLayout;
+    auto* addParam = new QPushButton(QString::fromUtf8("Parameter-Spalte"));
+    auto* paramMenu = new QMenu(addParam);
+    for (const auto& u : doc.userParameters())
+        paramMenu->addAction(QString::fromUtf8("%1  (Benutzer)").arg(QString::fromStdString(u.name)), this, [this, u] {
+            addColumn({u.name, false});
+        });
+    if (!doc.userParameters().empty()) paramMenu->addSeparator();
+    for (const auto& p : doc.parameters()) {
+        if (p.user || p.name.empty()) continue;
+        paramMenu->addAction(QString::fromUtf8("%1  –  %2").arg(QString::fromStdString(p.name), QString::fromStdString(p.owner)), this, [this, p] {
+            addColumn({p.name, false});
+        });
+    }
+    addParam->setMenu(paramMenu);
+    auto* addFeat = new QPushButton(QString::fromUtf8("Feature-Spalte"));
+    auto* featMenu = new QMenu(addFeat);
+    for (const auto& f : doc.features()) {
+        if (f->type() == fw::FeatureType::Sketch) continue;
+        const std::string n = f->name();
+        featMenu->addAction(QString::fromStdString(n), this, [this, n] { addColumn({n, true}); });
+    }
+    addFeat->setMenu(featMenu);
+    auto* delCol = new QPushButton(QString::fromUtf8("Spalte entfernen"));
+    auto* addVar = new QPushButton(QString::fromUtf8("Variante hinzufügen"));
+    addVar->setToolTip(QString::fromUtf8("Neue Zeile mit den aktuellen Werten des Bauteils"));
+    auto* delVar = new QPushButton(QString::fromUtf8("Variante entfernen"));
+    for (auto* b : {addParam, addFeat, delCol}) bar->addWidget(b);
+    bar->addStretch();
+    for (auto* b : {addVar, delVar}) bar->addWidget(b);
+    top->addLayout(bar);
+
+    m_table->setColumnCount(1);
+    m_table->setHorizontalHeaderLabels({"Variante"});
+    m_table->horizontalHeader()->setSectionResizeMode(QHeaderView::Interactive);
+    m_table->horizontalHeader()->setStretchLastSection(false);
+    m_table->setColumnWidth(0, 120);
+    m_table->verticalHeader()->setVisible(false);
+    m_table->setSelectionBehavior(QAbstractItemView::SelectItems);
+    top->addWidget(m_table, 1);
+
+    const fw::VariantTable& t = doc.variants();
+    for (const auto& c : t.columns) addColumn(c);
+    for (const auto& r : t.rows) addRow(QString::fromStdString(r.name), r.values);
+    m_active = t.active;
+    markActive();
+
+    auto* bottom = new QHBoxLayout;
+    auto* activate = new QPushButton(QString::fromUtf8("Gewählte aktivieren"));
+    auto* exportAll = new QPushButton(QString::fromUtf8("Alle exportieren …"));
+    exportAll->setToolTip(QString::fromUtf8("Jede Variante als eigene STL- oder STEP-Datei speichern"));
+    bottom->addWidget(activate);
+    bottom->addWidget(exportAll);
+    bottom->addStretch();
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+    bottom->addWidget(buttons);
+    top->addLayout(bottom);
+
+    connect(delCol, &QPushButton::clicked, this, [this] {
+        const int c = m_table->currentColumn();
+        if (c < 1) return;
+        m_table->removeColumn(c);
+        m_cols.erase(m_cols.begin() + (c - 1));
+    });
+    connect(addVar, &QPushButton::clicked, this, [this] {
+        std::vector<std::string> values;
+        for (const auto& c : m_cols) values.push_back(m_doc.variantValue(c));
+        addRow(QString::fromUtf8("Variante%1").arg(m_table->rowCount() + 1), values);
+        m_table->setCurrentCell(m_table->rowCount() - 1, 0);
+        m_table->editItem(m_table->item(m_table->rowCount() - 1, 0));
+    });
+    connect(delVar, &QPushButton::clicked, this, [this] {
+        const int r = m_table->currentRow();
+        if (r < 0) return;
+        m_table->removeRow(r);
+        if (m_active == r) m_active = -1;
+        else if (m_active > r) --m_active;
+        markActive();
+    });
+    connect(activate, &QPushButton::clicked, this, [this] {
+        if (m_table->currentRow() < 0) return;
+        if (!validate()) return;
+        m_activate = m_table->currentRow();
+        accept();
+    });
+    connect(exportAll, &QPushButton::clicked, this, [this] {
+        if (m_table->rowCount() == 0 || !validate()) return;
+        m_export = true;
+        accept();
+    });
+    connect(buttons, &QDialogButtonBox::accepted, this, [this] { if (validate()) accept(); });
+    connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
+    resize(720, 420);
+}
+
+QString VariantDialog::columnTitle(const fw::VariantColumn& c) const
+{
+    if (c.feature) return QString::fromStdString(c.name);
+    for (const auto& p : m_doc.parameters())
+        if (p.name == c.name && !p.user)
+            return QString::fromUtf8("%1\n%2").arg(QString::fromStdString(c.name), QString::fromStdString(p.owner));
+    return QString::fromStdString(c.name);
+}
+
+void VariantDialog::addColumn(const fw::VariantColumn& c)
+{
+    for (const auto& e : m_cols)
+        if (e.name == c.name && e.feature == c.feature) return;
+    m_cols.push_back(c);
+    const int col = m_table->columnCount();
+    m_table->insertColumn(col);
+    auto* h = new QTableWidgetItem(columnTitle(c));
+    for (const auto& p : m_doc.parameters())
+        if (p.name == c.name) h->setToolTip(QString::fromStdString(p.owner));
+    if (c.feature) h->setToolTip(QString::fromUtf8("Haken: Feature wird berechnet, ohne Haken: unterdrückt"));
+    m_table->setHorizontalHeaderItem(col, h);
+    m_table->setColumnWidth(col, c.feature ? 110 : 150);
+    const std::string current = m_doc.variantValue(c);
+    for (int r = 0; r < m_table->rowCount(); ++r) {
+        auto* it = new QTableWidgetItem;
+        if (c.feature) {
+            it->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable | Qt::ItemIsUserCheckable);
+            it->setCheckState(current == "0" ? Qt::Unchecked : Qt::Checked);
+        } else {
+            it->setText(QString::fromStdString(current));
+        }
+        m_table->setItem(r, col, it);
+    }
+}
+
+void VariantDialog::addRow(const QString& name, const std::vector<std::string>& values)
+{
+    const int r = m_table->rowCount();
+    m_table->insertRow(r);
+    m_table->setItem(r, 0, new QTableWidgetItem(name));
+    for (size_t i = 0; i < m_cols.size(); ++i) {
+        const std::string v = i < values.size() ? values[i] : std::string();
+        auto* it = new QTableWidgetItem;
+        if (m_cols[i].feature) {
+            it->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable | Qt::ItemIsUserCheckable);
+            it->setCheckState(v == "0" ? Qt::Unchecked : Qt::Checked);
+        } else {
+            it->setText(QString::fromStdString(v));
+        }
+        m_table->setItem(r, static_cast<int>(i) + 1, it);
+    }
+}
+
+void VariantDialog::markActive()
+{
+    for (int r = 0; r < m_table->rowCount(); ++r) {
+        QTableWidgetItem* it = m_table->item(r, 0);
+        if (!it) continue;
+        QFont f = it->font();
+        f.setBold(r == m_active);
+        it->setFont(f);
+        it->setToolTip(r == m_active ? QString::fromUtf8("Aktive Variante") : QString());
+    }
+}
+
+bool VariantDialog::validate()
+{
+    std::set<QString> names;
+    for (int r = 0; r < m_table->rowCount(); ++r) {
+        const QString n = m_table->item(r, 0) ? m_table->item(r, 0)->text().trimmed() : QString();
+        if (n.isEmpty() || !names.insert(n).second) {
+            QMessageBox::warning(this, "Varianten", QString::fromUtf8("Jede Variante braucht einen eigenen Namen (Zeile %1).").arg(r + 1));
+            return false;
+        }
+    }
+    return true;
+}
+
+fw::VariantTable VariantDialog::table() const
+{
+    fw::VariantTable t;
+    t.columns = m_cols;
+    for (int r = 0; r < m_table->rowCount(); ++r) {
+        fw::VariantRow row;
+        row.name = m_table->item(r, 0)->text().trimmed().toStdString();
+        for (size_t i = 0; i < m_cols.size(); ++i) {
+            const QTableWidgetItem* it = m_table->item(r, static_cast<int>(i) + 1);
+            if (m_cols[i].feature) row.values.push_back(it && it->checkState() == Qt::Unchecked ? "0" : "1");
+            else {
+                QString v = it ? it->text().trimmed() : QString();
+                // Dezimalkomma bei reinen Zahlen erlauben (in Gleichungen trennt das Komma Argumente)
+                static const QRegularExpression plain(QStringLiteral("^-?\\d+,\\d+$"));
+                if (plain.match(v).hasMatch()) v.replace(',', '.');
+                row.values.push_back(v.toStdString());
+            }
+        }
+        t.rows.push_back(row);
+    }
+    t.active = m_active < static_cast<int>(t.rows.size()) ? m_active : -1;
+    return t;
 }

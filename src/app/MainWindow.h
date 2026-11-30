@@ -99,6 +99,9 @@ private:
     void cmdShell();
     void cmdThread();
     void cmdFit();
+    void cmdVariants();
+    void activateVariant(int row);
+    void exportVariants();
     void cmdEmboss();
     void cmdSweep();
     void cmdRib();

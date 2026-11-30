@@ -1204,6 +1204,14 @@ void paint(Icon kind, QPainter& p)
         p.drawLine(QPointF(25, 43), QPointF(36, 43));
         break;
     }
+    case Icon::Variants: {
+        // Drei gleiche Teile in den Groessen S, M, L, das mittlere aktiv
+        shadow(p, {34, 58}, 28, 5);
+        isoBox(p, Iso{QPointF(44, 12), 1.0}, 0, 0, -18, 18, 18, 18, kGrey, 1.4);
+        isoBox(p, Iso{QPointF(30, 24), 1.0}, 0, 0, -14, 14, 14, 14, kAmberTone, 1.5);
+        isoBox(p, Iso{QPointF(16, 37), 1.0}, 0, 0, -10, 10, 10, 10, kGrey, 1.4);
+        break;
+    }
     case Icon::Clearance: {
         // Bolzen ueber einer Bohrung, der bernsteinfarbene Ring zeigt das Spiel
         const Iso s{QPointF(32, 30), 1.0};

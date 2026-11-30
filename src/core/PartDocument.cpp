@@ -17,6 +17,7 @@
 #include <set>
 #include <iomanip>
 #include <locale>
+#include <cstdio>
 #include <map>
 #include <sstream>
 #include <stdexcept>
@@ -363,6 +364,7 @@ void PartDocument::clear(std::string name)
     m_split = SplitPlan{};
     m_placements.clear();
     m_userParams.clear();
+    m_variants = VariantTable{};
     m_endOfPart = -1;
     m_body.Nullify();
     m_errorFeature.reset();
@@ -440,6 +442,13 @@ std::string PartDocument::toText(bool embedImports) const
         if (!pl.isDefault()) o << "placement = " << placementToText(key, pl) << '\n';
     for (const auto& u : m_userParams)
         o << "uparam = " << u.name << ";expr=" << esc(u.expr) << ";comment=" << esc(u.comment) << '\n';
+    for (const auto& c : m_variants.columns) o << "variantcol = " << esc(c.name) << ";feature=" << (c.feature ? 1 : 0) << '\n';
+    for (const auto& r : m_variants.rows) {
+        o << "variant = " << esc(r.name);
+        for (size_t i = 0; i < r.values.size(); ++i) o << ";v" << i << '=' << esc(r.values[i]);
+        o << '\n';
+    }
+    if (m_variants.active >= 0) o << "variantactive = " << m_variants.active << '\n';
     if (m_endOfPart >= 0 && m_endOfPart < static_cast<int>(m_features.size())) o << "endofpart = " << m_endOfPart << '\n';
     return o.str();
 }
@@ -457,6 +466,7 @@ bool PartDocument::fromText(const std::string& text, std::string* error)
     SketchPtr current;
     int endOfPart = -1;
     std::vector<UserParameter> userParams;
+    VariantTable variants;
 
     std::istringstream in(text);
     std::string line;
@@ -485,6 +495,20 @@ bool PartDocument::fromText(const std::string& text, std::string* error)
                 u.expr = unesc(need(a, "expr"));
                 if (a.count("comment")) u.comment = unesc(a.at("comment"));
                 userParams.push_back(u);
+            } else if (key == "variantcol") {
+                const auto a = attrs(parts);
+                variants.columns.push_back({unesc(parts.at(0)), a.count("feature") && num(a.at("feature")) != 0});
+            } else if (key == "variant") {
+                const auto a = attrs(parts);
+                VariantRow r;
+                r.name = unesc(parts.at(0));
+                for (size_t i = 0; i < variants.columns.size(); ++i) {
+                    const auto it = a.find("v" + std::to_string(i));
+                    r.values.push_back(it == a.end() ? std::string() : unesc(it->second));
+                }
+                variants.rows.push_back(r);
+            } else if (key == "variantactive") {
+                variants.active = static_cast<int>(num(val));
             } else if (key == "placement") {
                 int k = -1;
                 PrintPlacement pl;
@@ -850,6 +874,62 @@ bool PartDocument::fromText(const std::string& text, std::string* error)
     m_placements = placements;
     setEndOfPart(endOfPart);
     m_userParams = std::move(userParams);
+    if (variants.active >= static_cast<int>(variants.rows.size())) variants.active = -1;
+    m_variants = std::move(variants);
+    return true;
+}
+
+std::string PartDocument::variantValue(const VariantColumn& c) const
+{
+    if (c.feature) {
+        for (const auto& f : m_features)
+            if (f->name() == c.name) return f->isSuppressed() ? "0" : "1";
+        return {};
+    }
+    for (const auto& u : m_userParams)
+        if (u.name == c.name) return u.expr;
+    for (const auto& p : parameters())
+        if (p.name == c.name) {
+            if (!p.expr.empty()) return p.expr;
+            char buf[32];
+            std::snprintf(buf, sizeof buf, "%.6g", p.value);
+            return buf;
+        }
+    return {};
+}
+
+bool PartDocument::applyVariant(int row, std::string* error)
+{
+    if (row < 0 || row >= static_cast<int>(m_variants.rows.size())) {
+        if (error) *error = "Unbekannte Variante";
+        return false;
+    }
+    const VariantRow& r = m_variants.rows[static_cast<size_t>(row)];
+    for (size_t i = 0; i < m_variants.columns.size() && i < r.values.size(); ++i) {
+        const VariantColumn& c = m_variants.columns[i];
+        const std::string& v = r.values[i];
+        if (v.empty()) continue; // leere Zelle: Wert bleibt
+        bool found = false;
+        if (c.feature) {
+            for (const auto& f : m_features)
+                if (f->name() == c.name) {
+                    f->setSuppressed(v == "0");
+                    found = true;
+                }
+        } else {
+            for (auto& u : m_userParams)
+                if (u.name == c.name) {
+                    u.expr = v;
+                    found = true;
+                }
+            if (!found) found = setModelExpression(c.name, v);
+        }
+        if (!found) {
+            if (error) *error = (c.feature ? "Unbekanntes Feature: " : "Unbekannter Parameter: ") + c.name;
+            return false;
+        }
+    }
+    m_variants.active = row;
     return true;
 }
 
