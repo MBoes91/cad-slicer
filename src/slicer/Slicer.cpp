@@ -444,6 +444,40 @@ SliceResult slice(const TopoDS_Shape& bodyIn, const PrinterProfile& pp, const Pr
             ClipperLib::CleanPolygons(region[i], 0.005 * kScale);
         }
 
+        // --- Massgenauigkeit: Elefantenfuss, Lochkorrektur, Aussenmasse -------------
+        // 'geom' behaelt die echten Konturen fuer Vergleiche zwischen Schichten (Ueberhang, Stuetzen, Deckschichten)
+        const std::vector<Paths> geom = region;
+        for (size_t i = 0; i < n; ++i) {
+            const double delta = pp.xyCompensation - (i == 0 ? pp.elephantFoot : 0.0);
+            Paths holes;
+            if (std::abs(pp.holeExpansion) > 1e-9) {
+                for (const auto& path : region[i]) {
+                    const double a = ClipperLib::Area(path) / (kScale * kScale);
+                    if (a >= 0) continue; // Aussenkontur
+                    const double dia = std::sqrt(4 * -a / M_PI);
+                    if (dia > pp.holeMaxDiameter) continue;
+                    Path h = path;
+                    ClipperLib::ReversePath(h);
+                    holes.push_back(h);
+                }
+            }
+            if (std::abs(delta) < 1e-9 && holes.empty()) continue;
+            Paths r = std::abs(delta) > 1e-9 ? offset(region[i], delta) : region[i];
+            if (!holes.empty()) {
+                // Endgroesse des Lochs: Original + Lochkorrektur - delta ('r' hat das Loch schon um -delta veraendert)
+                const Paths want = offset(holes, pp.holeExpansion - delta);
+                if (pp.holeExpansion > 0) {
+                    r = boolean(r, want, ClipperLib::ctDifference);
+                } else {
+                    // Loch soll kleiner werden: Ring zwischen gewuenschtem und jetzigem Loch auffuellen
+                    const Paths now = offset(holes, -delta);
+                    r = boolean(r, boolean(now, want, ClipperLib::ctDifference), ClipperLib::ctUnion);
+                }
+            }
+            ClipperLib::CleanPolygons(r, 0.005 * kScale);
+            region[i] = r;
+        }
+
         const double w = pp.lineWidth;
         std::vector<Paths> inner(n);
         for (size_t i = 0; i < n; ++i)
@@ -459,7 +493,7 @@ SliceResult slice(const TopoDS_Shape& bodyIn, const PrinterProfile& pp, const Pr
             // Ueberhang je Schicht: was nicht von der Schicht darunter (plus erlaubtem Versatz) getragen wird
             std::vector<Paths> overhang(n);
             for (size_t i = 1; i < n; ++i) {
-                Paths o = boolean(region[i], offset(region[i - 1], heights[i] * tanA), ClipperLib::ctDifference);
+                Paths o = boolean(region[i], offset(geom[i - 1], heights[i] * tanA), ClipperLib::ctDifference);
                 // Kleinstflaechen und Kanten-Artefakte entfernen
                 o = offset(offset(o, -w / 2), w / 2);
                 Paths big;
@@ -470,7 +504,7 @@ SliceResult slice(const TopoDS_Shape& bodyIn, const PrinterProfile& pp, const Pr
                 const double zMid = tops[i] - heights[i] / 2;
                 Paths forced = roleFootprint(PrintModifier::Role::SupportEnforcer, zMid);
                 if (!forced.empty()) {
-                    forced = boolean(boolean(region[i], region[i - 1], ClipperLib::ctDifference), forced, ClipperLib::ctIntersection);
+                    forced = boolean(boolean(region[i], geom[i - 1], ClipperLib::ctDifference), forced, ClipperLib::ctIntersection);
                     overhang[i] = boolean(overhang[i], forced, ClipperLib::ctUnion);
                 }
             }
@@ -478,7 +512,7 @@ SliceResult slice(const TopoDS_Shape& bodyIn, const PrinterProfile& pp, const Pr
             Paths carry;
             std::vector<Paths> below(n);
             for (size_t j = 1; j < n; ++j)
-                below[j] = boolean(below[j - 1], region[j - 1], ClipperLib::ctUnion);
+                below[j] = boolean(below[j - 1], geom[j - 1], ClipperLib::ctUnion);
             for (size_t jj = n; jj-- > 0;) {
                 report(0.35 + 0.15 * static_cast<double>(n - jj) / static_cast<double>(n));
                 const size_t src = jj + 1 + gap;
@@ -531,7 +565,7 @@ SliceResult slice(const TopoDS_Shape& bodyIn, const PrinterProfile& pp, const Pr
             Paths covered;
             bool firstCover = true;
             auto cover = [&](long j) {
-                const Paths& other = (j < 0 || j >= static_cast<long>(n)) ? Paths{} : region[j];
+                const Paths& other = (j < 0 || j >= static_cast<long>(n)) ? Paths{} : geom[j];
                 if (firstCover) { covered = other; firstCover = false; }
                 else covered = boolean(covered, other, ClipperLib::ctIntersection);
             };
@@ -544,7 +578,7 @@ SliceResult slice(const TopoDS_Shape& bodyIn, const PrinterProfile& pp, const Pr
 
             // Bruecken: massive Flaechen ueber Luft (nicht von der Schicht darunter getragen)
             if (pp.bridgeDetect && i > 0 && !solid.empty()) {
-                Paths air = boolean(region[i], region[i - 1], ClipperLib::ctDifference);
+                Paths air = boolean(region[i], geom[i - 1], ClipperLib::ctDifference);
                 air = offset(offset(air, -w), w); // schmale Kantenreste ignorieren
                 if (!air.empty()) {
                     // Etwas in die Auflage hinein verlaengern, damit die Faeden verankert sind
@@ -554,7 +588,7 @@ SliceResult slice(const TopoDS_Shape& bodyIn, const PrinterProfile& pp, const Pr
                         double a = 0;
                         for (const auto& p : isl) a += ClipperLib::Area(p);
                         if (std::abs(a) / (kScale * kScale) < 4.0) continue;
-                        const double ang = bridgeAngle(isl, region[i - 1], w);
+                        const double ang = bridgeAngle(isl, geom[i - 1], w);
                         for (auto& l : lineFill(isl, w, ang))
                             L.paths.push_back({PathType::Bridge, std::move(l), false});
                         used.insert(used.end(), isl.begin(), isl.end());
@@ -596,7 +630,7 @@ SliceResult slice(const TopoDS_Shape& bodyIn, const PrinterProfile& pp, const Pr
                 Paths top = i + 1 < n ? boolean(region[i], region[i + 1], ClipperLib::ctDifference) : region[i];
                 if (ironing == IroningMode::TopmostOnly) {
                     // Nur Flaechen, ueber denen nichts mehr gedruckt wird
-                    for (size_t j = i + 1; j < n && !top.empty(); ++j) top = boolean(top, region[j], ClipperLib::ctDifference);
+                    for (size_t j = i + 1; j < n && !top.empty(); ++j) top = boolean(top, geom[j], ClipperLib::ctDifference);
                 }
                 top = offset(offset(top, -w), w / 2); // schmale Raender weglassen, innerhalb der Aussenwand bleiben
                 Paths big;
@@ -708,7 +742,7 @@ SliceResult slice(const TopoDS_Shape& bodyIn, const PrinterProfile& pp, const Pr
             // Ueberhaenge: Wandabschnitte ausserhalb der (um den erlaubten Versatz erweiterten) Schicht darunter
             if (pp.overhangDetect && i > 0) {
                 const double allowed = L.height * std::tan(std::min(89.0, pp.overhangAngle) * M_PI / 180.0);
-                const Paths supported = offset(region[i - 1], allowed - w / 2);
+                const Paths supported = offset(geom[i - 1], allowed - w / 2);
                 const Paths zone = boolean(offset(region[i], w), supported, ClipperLib::ctDifference);
                 if (!zone.empty()) {
                     for (auto& tp : L.paths) {

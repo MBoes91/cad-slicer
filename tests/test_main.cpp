@@ -1390,6 +1390,60 @@ static void testCalibration()
     CHECK(fw::eStepsSaveGcode(97.89).find("M92 E97.89") != std::string::npos);
 }
 
+static void testDimensionalAccuracy()
+{
+    // 30 x 30 x 5 mit 10-mm-Loch in der Mitte
+    TopoDS_Shape body = BRepAlgoAPI_Cut(BRepPrimAPI_MakeBox(30, 30, 5).Shape(),
+                                        BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(15, 15, -1), gp_Dir(0, 0, 1)), 5, 7).Shape()).Shape();
+    auto measure = [](const fw::SliceResult& r, size_t layer, double& outer, double& holeR) {
+        outer = 0;
+        holeR = 0;
+        double xmin = 1e9, xmax = -1e9;
+        for (const auto& tp : r.layers[layer].paths)
+            if (tp.type == fw::PathType::OuterWall)
+                for (const auto& p : tp.points) { xmin = std::min(xmin, p.x); xmax = std::max(xmax, p.x); }
+        outer = xmax - xmin;
+        const double cx = (xmin + xmax) / 2;
+        double ymin = 1e9, ymax = -1e9;
+        for (const auto& tp : r.layers[layer].paths)
+            if (tp.type == fw::PathType::OuterWall)
+                for (const auto& p : tp.points) { ymin = std::min(ymin, p.y); ymax = std::max(ymax, p.y); }
+        const double cy = (ymin + ymax) / 2;
+        // Wandlinie am Loch: der Aussenwand-Pfad, dessen Punkte nahe der Mitte liegen
+        for (const auto& tp : r.layers[layer].paths) {
+            if (tp.type != fw::PathType::OuterWall || tp.points.empty()) continue;
+            double sum = 0;
+            for (const auto& p : tp.points) sum += std::hypot(p.x - cx, p.y - cy);
+            const double mean = sum / static_cast<double>(tp.points.size());
+            if (mean < 10) holeR = mean;
+        }
+    };
+    fw::PrinterProfile pp;
+    pp.skirtLoops = 0;
+    const auto r = fw::slice(body, pp);
+    CHECK(r.ok);
+    double o0, h0, o5, h5;
+    measure(r, 0, o0, h0);
+    measure(r, 5, o5, h5);
+    std::printf("Massgenauigkeit: Schicht 1 aussen %.3f, Loch-Wandradius %.3f; Schicht 6 aussen %.3f, Loch %.3f\n", o0, h0, o5, h5);
+    CHECK(std::abs(o0 - (30 - 0.4 - 0.4)) < 0.02);  // Elefantenfuss 0,2 je Seite
+    CHECK(std::abs(o5 - (30 - 0.4)) < 0.02);
+    CHECK(std::abs(h0 - (5 + 0.1 + 0.2 + 0.2)) < 0.03);
+    CHECK(std::abs(h5 - (5 + 0.1 + 0.2)) < 0.03);
+    // Alles aus: Masse wie modelliert
+    pp.elephantFoot = 0;
+    pp.holeExpansion = 0;
+    const auto r2 = fw::slice(body, pp);
+    measure(r2, 0, o0, h0);
+    CHECK(std::abs(o0 - 29.6) < 0.02 && std::abs(h0 - 5.2) < 0.03);
+    // Loch kleiner und Aussenmass groesser
+    pp.holeExpansion = -0.1;
+    pp.xyCompensation = 0.1;
+    const auto r3 = fw::slice(body, pp);
+    measure(r3, 5, o5, h5);
+    CHECK(std::abs(o5 - 29.8) < 0.02 && std::abs(h5 - 5.0) < 0.03); // Aussenmass schrumpft das Loch mit
+}
+
 static void testColorChange()
 {
     fw::PrinterProfile pp;
@@ -1756,6 +1810,7 @@ int main()
     testColorChange();
     testPrintCheck();
     testCalibration();
+    testDimensionalAccuracy();
     testWorkFeatures();
     testThread();
     testPlacement();

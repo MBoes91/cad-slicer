@@ -214,6 +214,18 @@ const std::vector<SettingDef>& settingDefs()
         D("bridge_flow", "Brücken", "Fluss bei Brücken", &P::bridgeFlowPercent, 50, 150, "%", true,
           "Etwas weniger Material spannt die Fäden straffer."),
 
+        D("elephant_foot", "Maßgenauigkeit", "Elefantenfuß-Ausgleich", &P::elephantFoot, 0, 1, "mm", false,
+          "Die erste Schicht wird aufs Bett gedrückt und dadurch breiter (Elefantenfuß). Sie wird um diesen Wert nach "
+          "innen gerückt, Löcher entsprechend größer. Ender 3 V2 mit 0,2-mm-Schicht: 0,1 bis 0,2 mm."),
+        D("hole_expansion", "Maßgenauigkeit", "Löcher größer (Radius)", &P::holeExpansion, -1, 1, "mm", false,
+          "Waagerecht liegende Löcher (Achse senkrecht) werden beim FDM-Druck fast immer zu eng. Sie werden um diesen Wert "
+          "im Radius größer gedruckt. Typisch 0,05 bis 0,15 mm."),
+        D("hole_max_diameter", "Maßgenauigkeit", "Lochkorrektur bis Durchmesser", &P::holeMaxDiameter, 0, 500, "mm", true,
+          "Größere Öffnungen (z. B. Aussparungen) bleiben unverändert."),
+        D("xy_compensation", "Maßgenauigkeit", "Außenmaße anpassen", &P::xyCompensation, -1, 1, "mm", true,
+          "Verschiebt alle Außenkonturen: positiv = Teil wird größer, negativ = kleiner. Nur nötig, wenn gemessene "
+          "Teile durchgehend zu groß oder zu klein sind."),
+
         I("skirt_loops", "Haftung", "Skirt-Linien", &P::skirtLoops, 0, 20, "", false,
           "Linien um das Teil herum, um die Düse vorzufüllen."),
         D("skirt_distance", "Haftung", "Skirt-Abstand", &P::skirtDistance, 0, 50, "mm"),

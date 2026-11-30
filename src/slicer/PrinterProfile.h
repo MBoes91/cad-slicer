@@ -93,6 +93,12 @@ struct PrinterProfile {
     double adaptiveMaxHeight = 0.28;
     double adaptiveDeviation = 0.08;   // erlaubte Stufenhoehe an schraegen Flaechen (mm)
 
+    // Massgenauigkeit
+    double elephantFoot = 0.2;         // erste Schicht um so viel nach innen ruecken (Elefantenfuss)
+    double holeExpansion = 0.1;        // Loecher im Radius um so viel groesser drucken
+    double holeMaxDiameter = 30.0;     // nur Loecher bis zu diesem Durchmesser
+    double xyCompensation = 0.0;       // Aussenmasse groesser (+) oder kleiner (-)
+
     // Waende
     int perimeters = 2;
     bool outerWallFirst = false;
