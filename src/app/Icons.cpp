@@ -1146,6 +1146,24 @@ void paint(Icon kind, QPainter& p)
         dot(p, {32, 60}, 3.2);
         break;
     }
+    case Icon::PrintCheck: {
+        // Koerper mit farbig markierten Problemstellen und gruenem Pruefhaken
+        const Iso s{QPointF(26, 30), 1.0};
+        shadow(p, s(10, 10, -16) + QPointF(0, 6), 24, 7);
+        isoBox(p, s, 0, 0, -16, 20, 20, 14);                 // Sockel
+        isoBox(p, s, 0, 0, -2, 20, 8, 14);                   // schmale Wand
+        // Ueberhang/duenne Stelle: rechte Wandflaeche rot-orange
+        drawFace(p, QPolygonF({s(20, 0, -2), s(20, 8, -2), s(20, 8, 12), s(20, 0, 12)}), QColor(236, 96, 60), 1.2);
+        drawFace(p, QPolygonF({s(0, 8, -2), s(20, 8, -2), s(20, 8, 12), s(0, 8, 12)}), QColor(250, 196, 70), 1.2);
+        QRadialGradient g(QPointF(46, 44), 14);
+        g.setColorAt(0, QColor(120, 210, 140));
+        g.setColorAt(1, kGreen);
+        p.setPen(QPen(QColor(24, 96, 48), 1.4));
+        p.setBrush(g);
+        p.drawEllipse(QPointF(47, 45), 12, 12);
+        checkMark(p, QPolygonF({{41, 45}, {45.5, 50}, {53, 40}}), 3.4, Qt::white);
+        break;
+    }
     case Icon::ColorChange: {
         // Zweifarbiger Stapel: unten hell, oben rot, dazu ein Wechselpfeil
         const Tone red{QColor(250, 170, 160), QColor(222, 86, 72), QColor(176, 52, 42)};

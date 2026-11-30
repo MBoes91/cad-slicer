@@ -7,6 +7,7 @@
 #include "app/MarkingMenu.h"
 #include "app/SketchCanvas.h"
 #include "app/ToolpathPreview.h"
+#include "app/CheckPreview.h"
 #include "slicer/Settings.h"
 #include "core/PrintPlacement.h"
 #include "core/Thread.h"
@@ -620,11 +621,157 @@ void MainWindow::cmdMeasure()
     }
 }
 
+// --- Druckgerecht pruefen -------------------------------------------------------------------
+
+void MainWindow::cmdPrintCheck()
+{
+    if (m_editFeature || m_pickingPlane || m_placeMode || m_measureMode || m_checkMode) return;
+    if (m_doc.body().IsNull()) {
+        QMessageBox::information(this, QString::fromUtf8("Druckgerecht prüfen"), QString::fromUtf8("Das Bauteil hat noch keinen Körper."));
+        return;
+    }
+    if (m_printPreview) setPrintPreview(false);
+    m_checkMode = true;
+    for (QAction* a : m_modelActions) a->setEnabled(false);
+    m_browser->setEnabled(false);
+    m_panel->begin(makeIcon(Icon::PrintCheck), QString::fromUtf8("Druckgerecht prüfen"));
+    QSettings st;
+    auto spin = [&](QFormLayout* f, const QString& name, const QString& key, double def, double lo, double hi, double step,
+                    int dec, const QString& suffix) {
+        auto* sb = new QDoubleSpinBox;
+        sb->setRange(lo, hi);
+        sb->setDecimals(dec);
+        sb->setSingleStep(step);
+        sb->setSuffix(suffix);
+        sb->setValue(st.value("druckpruefung/" + key, def).toDouble());
+        f->addRow(name, sb);
+        connect(sb, &QDoubleSpinBox::valueChanged, this, [this, key](double v) {
+            QSettings().setValue("druckpruefung/" + key, v);
+            runPrintCheck();
+        });
+        return sb;
+    };
+    auto* opts = m_panel->addSection("Grenzwerte");
+    m_checkAngle = spin(opts, QString::fromUtf8("Überhang ab"), "winkel", m_profile.supportAngle > 0 ? m_profile.supportAngle : 45, 10, 89, 5, 0,
+                        QString::fromUtf8("°"));
+    m_checkWall = spin(opts, QString::fromUtf8("Wand mindestens"), "wand", 2 * m_profile.lineWidth, 0.2, 5, 0.1, 2, " mm");
+    m_checkHole = spin(opts, QString::fromUtf8("Loch mindestens"), "loch", 2.0, 0.5, 10, 0.5, 1, QString::fromUtf8(" mm Ø"));
+    auto* sec = m_panel->addSection("Ergebnis");
+    m_checkResult = new QLabel;
+    m_checkResult->setTextFormat(Qt::RichText);
+    m_checkResult->setWordWrap(true);
+    m_checkResult->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    sec->addRow(m_checkResult);
+    m_panel->setMessage(QString::fromUtf8("Geprüft wird in der Lage, die unter 3D-Druck › Ausrichten eingestellt ist. Esc oder OK beendet."), false);
+    m_panel->finish();
+    m_panelDock->show();
+    m_panelDock->raise();
+    m_panelCancel->setEnabled(true);
+    m_panelOk->setEnabled(true);
+    runPrintCheck();
+}
+
+void MainWindow::runPrintCheck()
+{
+    if (!m_checkMode) return;
+    const auto& ctx = m_view->context();
+    QApplication::setOverrideCursor(Qt::WaitCursor);
+    fw::PrintCheckOptions opt;
+    opt.overhangAngle = m_checkAngle->value();
+    opt.minWall = m_checkWall->value();
+    opt.warnWall = opt.minWall * 1.5;
+    opt.minHole = m_checkHole->value();
+    const TopoDS_Shape& body = m_doc.body();
+    const fw::PrintPlacement pl = m_doc.placement(-1);
+    // erst das alte Bild entfernen: es zeigt auf m_check
+    if (!m_checkAis.IsNull()) ctx->Remove(m_checkAis, false);
+    m_checkAis.Nullify();
+    m_check = fw::checkPrintability(body, opt, fw::placementRotation(pl, body));
+    QApplication::restoreOverrideCursor();
+
+    if (!m_bodyAis.IsNull()) ctx->Erase(m_bodyAis, false);
+    m_checkAis = CheckPreview::build(m_check, body);
+    ctx->Display(m_checkAis, AIS_Shaded, -1, false);
+    ctx->UpdateCurrentViewer();
+
+    auto n = [](double v, int d) { return QString::fromStdString(fw::formatNumber(v, d)); };
+    auto swatch = [](fw::CheckClass c) {
+        const Quantity_Color q = CheckPreview::colorOf(c);
+        double r, g, b;
+        q.Values(r, g, b, Quantity_TOC_sRGB);
+        return QString("<span style='background:%1'>&nbsp;&nbsp;&nbsp;&nbsp;</span>")
+            .arg(QColor::fromRgbF(static_cast<float>(r), static_cast<float>(g), static_cast<float>(b)).name());
+    };
+    QString html = "<table cellspacing=4>";
+    auto row = [&](fw::CheckClass c, const QString& name, const QString& value, bool bad) {
+        html += QString("<tr><td>%1</td><td>%2</td><td><b style='color:%3'>%4</b></td></tr>")
+                    .arg(swatch(c), name, bad ? "#c0392b" : "#2e7d32", value);
+    };
+    row(fw::CheckClass::Overhang, QString::fromUtf8("Überhänge"),
+        m_check.overhangArea < 1 ? QString::fromUtf8("keine") : QString::fromUtf8("%1 mm² – Stützen nötig").arg(n(m_check.overhangArea, 0)),
+        m_check.overhangArea >= 1);
+    row(fw::CheckClass::Thin, QString::fromUtf8("Zu dünn"),
+        m_check.thinArea < 0.5 ? QString::fromUtf8("nichts")
+                               : QString::fromUtf8("%1 mm², dünnste Stelle %2 mm").arg(n(m_check.thinArea, 0), n(m_check.minThickness, 2)),
+        m_check.thinArea >= 0.5);
+    row(fw::CheckClass::Warn, QString::fromUtf8("Knapp"),
+        m_check.warnArea < 0.5 ? QString::fromUtf8("nichts") : QString::fromUtf8("%1 mm² (nur 2–3 Linien)").arg(n(m_check.warnArea, 0)), false);
+    QString holes = QString::fromUtf8("keine");
+    if (!m_check.smallHoles.empty()) {
+        QStringList ds;
+        for (const auto& h : m_check.smallHoles) ds << QString::fromUtf8("Ø %1%2").arg(n(h.diameter, 2), h.horizontal ? QString::fromUtf8(" waagerecht") : QString());
+        holes = QString::fromUtf8("%1: %2").arg(m_check.smallHoles.size()).arg(ds.join(", "));
+    }
+    row(fw::CheckClass::SmallHole, QString::fromUtf8("Kleine Löcher"), holes, !m_check.smallHoles.empty());
+    row(fw::CheckClass::Bed, QString::fromUtf8("Auflage"),
+        m_check.bedArea <= 1 ? QString::fromUtf8("keine ebene Fläche auf dem Bett") : QString::fromUtf8("%1 mm²").arg(n(m_check.bedArea, 0)),
+        m_check.bedArea <= 1);
+    html += "</table>";
+    QStringList tips;
+    if (m_check.overhangArea >= 1)
+        tips << QString::fromUtf8("Überhänge: Stützen einschalten, das Teil unter 3D-Druck › Ausrichten anders hinlegen oder Kanten unten mit einer Fase (45°) statt einer Rundung versehen.");
+    if (m_check.thinArea >= 0.5)
+        tips << QString::fromUtf8("Rote Stellen sind dünner als zwei Düsenbreiten und werden lückenhaft oder gar nicht gedruckt.");
+    if (!m_check.smallHoles.empty())
+        tips << QString::fromUtf8("Kleine Löcher werden meist zu eng: größer modellieren und nachbohren.");
+    if (m_check.bedArea <= 1)
+        tips << QString::fromUtf8("Ohne ebene Auflage hält das Teil schlecht: eine Fläche aufs Bett legen oder Brim verwenden.");
+    else if (m_check.height > 0 && m_check.bedArea < 0.05 * m_check.height * m_check.height)
+        tips << QString::fromUtf8("Kleine Auflage für ein hohes Teil: Brim verwenden, damit es nicht umkippt.");
+    if (tips.isEmpty())
+        html += QString::fromUtf8("<p style='color:#2e7d32'><b>Das Teil ist gut druckbar.</b></p>");
+    else
+        html += "<ul style='margin-left:-20px'><li>" + tips.join("</li><li>") + "</li></ul>";
+    m_checkResult->setText(html);
+    m_checkResult->setMinimumHeight(m_checkResult->heightForWidth(std::max(240, m_checkResult->width())) + 12);
+    m_panel->finish();
+    statusBar()->showMessage(QString::fromUtf8("Druckprüfung: %1 Dreiecke ausgewertet").arg(m_check.cls.size()), 5000);
+}
+
+void MainWindow::endPrintCheck()
+{
+    if (!m_checkMode) return;
+    m_checkMode = false;
+    const auto& ctx = m_view->context();
+    if (!m_checkAis.IsNull()) ctx->Remove(m_checkAis, false);
+    m_checkAis.Nullify();
+    m_check = fw::PrintCheckResult();
+    m_checkResult = nullptr;
+    m_checkAngle = m_checkWall = m_checkHole = nullptr;
+    m_panelDock->hide();
+    m_panelCancel->setEnabled(false);
+    m_panelOk->setEnabled(false);
+    for (QAction* a : m_modelActions) a->setEnabled(true);
+    m_browser->setEnabled(true);
+    displayModel();
+    ctx->UpdateCurrentViewer();
+}
+
 // --- Messen ---------------------------------------------------------------------------------
 
 void MainWindow::cmdMeasureTool()
 {
-    if (m_editFeature || m_pickingPlane || m_placeMode || m_measureMode) return;
+    if (m_editFeature || m_pickingPlane || m_placeMode || m_measureMode || m_checkMode) return;
     if (m_doc.body().IsNull()) {
         QMessageBox::information(this, "Messen", QString::fromUtf8("Das Bauteil hat noch keinen Körper."));
         return;
@@ -827,6 +974,8 @@ void MainWindow::buildRibbon()
     // --- Prüfen / Verwalten
     auto* aMeasure = act("Physikalische\nEigenschaften", Icon::Properties, {}, [this] { cmdMeasure(); });
     aMeasure->setToolTip(QString::fromUtf8("Volumen, Masse je nach Werkstoff, Filamentbedarf, Schwerpunkt und Abmessungen"));
+    auto* aPrintCheck = act("Druckgerecht\nprüfen", Icon::PrintCheck, {}, [this] { cmdPrintCheck(); });
+    aPrintCheck->setToolTip(QString::fromUtf8("Druckgerecht prüfen: Überhänge, zu dünne Wände, zu kleine Löcher und die Auflagefläche farbig am Modell zeigen"));
     auto* aMeasureTool = act("Messen", Icon::Measure, QKeySequence("M"), [this] { cmdMeasureTool(); });
     aMeasureTool->setToolTip(QString::fromUtf8("Messen (M): Fläche, Kante oder Punkt anklicken – mit zweiter Auswahl Abstand und Winkel"));
     auto* aUpdate = act("Neu\nerstellen", Icon::Update, QKeySequence("Ctrl+Shift+Q"), [this] { rebuild(); });
@@ -1112,7 +1261,7 @@ void MainWindow::buildRibbon()
                                      makePanel("Arbeitselemente", {aWorkPlane, aWorkAxis}),
                                      makePanel("Muster", {aRectPat, aCircPat, aMirror})});
     m_ribbon->addTab(m_modelTabPage, "3D-Modell");
-    m_ribbon->addTab(makeRibbonPage({makePanel("Messen", {aMeasureTool}), makePanel("Eigenschaften", {aMeasure})}), QString::fromUtf8("Prüfen"));
+    m_ribbon->addTab(makeRibbonPage({makePanel("Messen", {aMeasureTool}), makePanel("Eigenschaften", {aMeasure}), makePanel("3D-Druck", {aPrintCheck})}), QString::fromUtf8("Prüfen"));
     auto* aImportRibbon = act("Importieren", Icon::OpenDoc, {}, [this] { cmdImport(); });
     aImportRibbon->setToolTip(QString::fromUtf8("STEP- oder STL-Datei als Körper einfügen"));
     m_modelActions.push_back(aImportRibbon);
@@ -3180,6 +3329,7 @@ void MainWindow::endFeatureEdit(bool accept)
 {
     if (m_placeMode) { endPlacement(accept); return; }
     if (m_measureMode) { endMeasure(); return; }
+    if (m_checkMode) { endPrintCheck(); return; }
     if (!m_editFeature) return;
     if (accept)
         if (auto* ve = qobject_cast<ValueEdit*>(QApplication::focusWidget())) ve->commit();

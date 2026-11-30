@@ -2,6 +2,7 @@
 
 #include "core/PartDocument.h"
 #include "core/WorkFeatures.h"
+#include "core/PrintCheck.h"
 #include "slicer/Slicer.h"
 #include "slicer/Arrange.h"
 #include "app/SketchCanvas.h"
@@ -20,6 +21,7 @@
 #include <map>
 
 class OcctView;
+class QDoubleSpinBox;
 class QTreeWidget;
 class QTreeWidgetItem;
 class QSlider;
@@ -276,6 +278,17 @@ private:
     void cmdMeasureTool();
     void endMeasure();
     void updateMeasure();
+    // Druckgerecht pruefen (Pruefen › Druckgerecht)
+    bool m_checkMode = false;
+    fw::PrintCheckResult m_check;
+    Handle(AIS_InteractiveObject) m_checkAis;
+    QLabel* m_checkResult = nullptr;
+    QDoubleSpinBox* m_checkAngle = nullptr;
+    QDoubleSpinBox* m_checkWall = nullptr;
+    QDoubleSpinBox* m_checkHole = nullptr;
+    void cmdPrintCheck();
+    void runPrintCheck();
+    void endPrintCheck();
     bool m_layFlatPick = false;
     std::map<int, fw::PrintPlacement> m_placeBackup;
     fw::PrintPlacement m_dragStartPlacement;

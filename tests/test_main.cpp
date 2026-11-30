@@ -11,6 +11,7 @@
 #include "core/SweepLoft.h"
 #include "core/RibDraft.h"
 #include "core/Measure.h"
+#include "core/PrintCheck.h"
 #include <BRepPrimAPI_MakeCylinder.hxx>
 #include <BRepPrimAPI_MakeCone.hxx>
 #include <BRepPrimAPI_MakeSphere.hxx>
@@ -1293,6 +1294,40 @@ static void testMinLayerTime()
     CHECK(big.ok && bigSlowed == 0);
 }
 
+static void testPrintCheck()
+{
+    // Sockel 30x30x5, darauf eine 0,6 mm duenne Wand, ein Ueberhang-Steg und ein 1,5-mm-Loch
+    TopoDS_Shape base = BRepPrimAPI_MakeBox(30, 30, 5).Shape();
+    TopoDS_Shape wall = BRepPrimAPI_MakeBox(gp_Pnt(2, 2, 5), 20, 0.6, 10).Shape();
+    TopoDS_Shape post = BRepPrimAPI_MakeBox(gp_Pnt(24, 2, 5), 4, 4, 10).Shape();
+    TopoDS_Shape shelf = BRepPrimAPI_MakeBox(gp_Pnt(24, 6, 12), 4, 10, 3).Shape();
+    TopoDS_Shape body = BRepAlgoAPI_Fuse(BRepAlgoAPI_Fuse(BRepAlgoAPI_Fuse(base, wall).Shape(), post).Shape(), shelf).Shape();
+    TopoDS_Shape hole = BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(15, 20, -1), gp_Dir(0, 0, 1)), 0.75, 10).Shape();
+    body = BRepAlgoAPI_Cut(body, hole).Shape();
+    const auto t0 = std::chrono::steady_clock::now();
+    const auto r = fw::checkPrintability(body, fw::PrintCheckOptions());
+    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    std::printf("Druckpruefung: %zu Dreiecke, Ueberhang %.1f mm², duenn %.1f mm², knapp %.1f mm², Bett %.1f mm², min %.2f mm, Loecher %zu, %.0f ms\n",
+                r.cls.size(), r.overhangArea, r.thinArea, r.warnArea, r.bedArea, r.minThickness, r.smallHoles.size(), ms);
+    CHECK(std::abs(r.overhangArea - 40) < 2);           // Unterseite des Stegs 4 x 10
+    CHECK(r.thinArea > 2 * 20 * 10 * 0.9);              // beide Seiten der duennen Wand
+    CHECK(std::abs(r.minThickness - 0.6) < 0.01);
+    CHECK(r.smallHoles.size() == 1 && std::abs(r.smallHoles[0].diameter - 1.5) < 1e-6 && !r.smallHoles[0].horizontal);
+    CHECK(std::abs(r.bedArea - (900 - M_PI * 0.75 * 0.75)) < 3);
+    CHECK(!r.ok());
+
+    // Auf die Seite gelegt: Loch liegt waagerecht, Bettflaeche ist eine Seitenwand
+    fw::PrintPlacement pl;
+    pl.rx = 90;
+    const auto r2 = fw::checkPrintability(body, fw::PrintCheckOptions(), fw::placementRotation(pl, body));
+    CHECK(r2.smallHoles.size() == 1 && r2.smallHoles[0].horizontal);
+    CHECK(std::abs(r2.height - 30) < 0.1);
+
+    // Ein einfacher Wuerfel ist in Ordnung
+    const auto r3 = fw::checkPrintability(BRepPrimAPI_MakeBox(20, 20, 20).Shape(), fw::PrintCheckOptions());
+    CHECK(r3.ok() && r3.overhangArea == 0 && r3.thinArea == 0 && std::abs(r3.bedArea - 400) < 0.5);
+}
+
 static void testColorChange()
 {
     fw::PrinterProfile pp;
@@ -1657,6 +1692,7 @@ int main()
     testCombing();
     testMinLayerTime();
     testColorChange();
+    testPrintCheck();
     testWorkFeatures();
     testThread();
     testPlacement();

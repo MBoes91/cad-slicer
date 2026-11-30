@@ -39,6 +39,7 @@ set(OCC_CORE_LIBS TKernel TKMath TKG2d TKG3d TKGeomBase TKBRep TKGeomAlgo
 # --- Kern: parametrisches Bauteil, Skizzen, Features -------------------------
 add_library(formwerk_core STATIC
   src/core/Sketch.cpp
+  src/core/PrintCheck.cpp
   src/core/SketchGeometry.cpp
   src/core/Features.cpp
   src/core/PartDocument.cpp
@@ -86,6 +87,7 @@ if(FORMWERK_BUILD_APP)
     src/app/OcctView.cpp
     src/app/Dialogs.cpp
     src/app/ToolpathPreview.cpp
+    src/app/CheckPreview.cpp
     src/app/SketchCanvas.cpp
     src/app/PropertyPanel.cpp
     src/app/MarkingMenu.cpp)
