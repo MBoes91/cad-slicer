@@ -109,6 +109,14 @@ const std::vector<SettingDef>& settingDefs()
           "Höhe jeder Schicht. Kleiner = feiner, aber langsamer. Für 0,4-mm-Düse sinnvoll: 0,08 bis 0,28 mm."),
         D("first_layer_height", "Qualität", "Höhe erste Schicht", &P::firstLayerHeight, 0.08, 0.4, "mm", false,
           "Eine etwas dickere erste Schicht haftet besser und gleicht Bettunebenheiten aus."),
+        B("adaptive_layers", "Qualität", "Variable Schichthöhe", &P::adaptiveLayers, false,
+          "Passt die Schichthöhe an die Form an: dünne Schichten an flachen Schrägen und Rundungen, "
+          "dicke an senkrechten Wänden. Schöne Rundungen bei kürzerer Druckzeit. Die normale Schichthöhe gilt dann nicht."),
+        D("adaptive_min", "Qualität", "Kleinste Schichthöhe", &P::adaptiveMinHeight, 0.04, 0.32, "mm", false),
+        D("adaptive_max", "Qualität", "Größte Schichthöhe", &P::adaptiveMaxHeight, 0.04, 0.32, "mm", false,
+          "Für 0,4-mm-Düse höchstens 0,28 bis 0,3 mm."),
+        D("adaptive_deviation", "Qualität", "Erlaubte Stufung", &P::adaptiveDeviation, 0.01, 0.3, "mm", true,
+          "Wie stark die Treppenstufen an Schrägen höchstens auftragen dürfen. Kleiner = feiner, aber mehr Schichten."),
         D("line_width", "Qualität", "Linienbreite", &P::lineWidth, 0.2, 0.8, "mm", true,
           "Breite einer extrudierten Linie. Meist gleich dem Düsendurchmesser."),
 

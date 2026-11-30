@@ -82,6 +82,11 @@ struct PrinterProfile {
     double layerHeight = 0.2;
     double firstLayerHeight = 0.2;
     double lineWidth = 0.4;
+    // Variable Schichthoehe: fein an flachen Schraegen und Rundungen, grob an senkrechten Waenden
+    bool adaptiveLayers = false;
+    double adaptiveMinHeight = 0.08;
+    double adaptiveMaxHeight = 0.28;
+    double adaptiveDeviation = 0.08;   // erlaubte Stufenhoehe an schraegen Flaechen (mm)
 
     // Waende
     int perimeters = 2;

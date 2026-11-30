@@ -3406,7 +3406,7 @@ void MainWindow::updatePreview()
     m_previewAis = new ToolpathPreview(m_slice, layer - 1);
     ctx->Display(m_previewAis, 0, -1, false);
     const auto& L = m_slice.layers[static_cast<size_t>(layer - 1)];
-    QString text = QString("Schicht: %1 / %2  (Z = %3 mm)").arg(layer).arg(m_slice.layers.size()).arg(L.z, 0, 'f', 2);
+    QString text = QString::fromUtf8("Schicht %1/%2 · Z %3 · h %4 mm").arg(layer).arg(m_slice.layers.size()).arg(L.z, 0, 'f', 2).arg(L.height, 0, 'f', 2);
     for (const auto& e : L.events)
         text += QString::fromUtf8("  ·  ⚑ ") + QString::fromUtf8(fw::heightEventName(e.type));
     m_layerLabel->setText(text);

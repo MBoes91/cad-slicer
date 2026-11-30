@@ -231,6 +231,58 @@ void addLoops(std::vector<ToolPath>& out, const Paths& paths, PathType type)
         if (p.size() >= 3) out.push_back({type, toPoly(p), true});
 }
 
+// Schichtgrenzen fuer variable Schichthoehe. Je Hoehe wird die flachste schraege Flaeche
+// gesucht; die Stufe h * |nz| darf die erlaubte Abweichung nicht ueberschreiten.
+std::vector<double> adaptiveTops(const std::vector<Triangle>& tris, double sizeZ, const PrinterProfile& pp)
+{
+    const double hMin = std::max(0.02, std::min(pp.adaptiveMinHeight, pp.adaptiveMaxHeight));
+    const double hMax = std::max(hMin, pp.adaptiveMaxHeight);
+    const double bin = 0.01;
+    const size_t nb = static_cast<size_t>(std::ceil(sizeZ / bin)) + 2;
+    std::vector<float> steep(nb, 0.0f); // groesstes |nz| schraeger Flaechen je Hoehenabschnitt
+    for (const auto& t : tris) {
+        const double ux = t.v[1][0] - t.v[0][0], uy = t.v[1][1] - t.v[0][1], uz = t.v[1][2] - t.v[0][2];
+        const double vx = t.v[2][0] - t.v[0][0], vy = t.v[2][1] - t.v[0][1], vz = t.v[2][2] - t.v[0][2];
+        const double nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+        const double len = std::sqrt(nx * nx + ny * ny + nz * nz);
+        if (len < 1e-12) continue;
+        const double a = std::abs(nz) / len;
+        if (a > 0.995) continue; // waagrechte Flaechen liegen ohnehin auf einer Schichtgrenze
+        const double z0 = std::min({t.v[0][2], t.v[1][2], t.v[2][2]}), z1 = std::max({t.v[0][2], t.v[1][2], t.v[2][2]});
+        const size_t b0 = static_cast<size_t>(std::max(0.0, z0 / bin)), b1 = std::min(nb - 1, static_cast<size_t>(std::max(0.0, z1 / bin)));
+        for (size_t b = b0; b <= b1; ++b) steep[b] = std::max(steep[b], static_cast<float>(a));
+    }
+    auto maxIn = [&](double za, double zb) {
+        const size_t b0 = std::min(nb - 1, static_cast<size_t>(std::max(0.0, za / bin)));
+        const size_t b1 = std::min(nb - 1, static_cast<size_t>(std::max(0.0, zb / bin)));
+        float m = 0;
+        for (size_t b = b0; b <= b1; ++b) m = std::max(m, steep[b]);
+        return static_cast<double>(m);
+    };
+    auto heightFor = [&](double a) { return a < 1e-6 ? hMax : std::min(hMax, std::max(hMin, pp.adaptiveDeviation / a)); };
+
+    std::vector<double> tops;
+    double z = std::min(pp.firstLayerHeight, sizeZ);
+    tops.push_back(z);
+    double last = pp.firstLayerHeight;
+    while (z < sizeZ - 1e-6) {
+        double h = heightFor(maxIn(z, z + hMax));
+        h = heightFor(maxIn(z, z + h));          // schmaleres Fenster pruefen
+        h = std::min(h, last * 1.5);             // sanfte Uebergaenge
+        h = std::max(hMin, h);
+        // Rest nicht zu duenn werden lassen; die letzte Schicht endet genau oben
+        if (sizeZ - z <= h + hMin * 0.5) {
+            h = sizeZ - z;
+            if (h < hMin - 1e-9 && tops.size() > 1 && last + h <= hMax + 1e-9) { tops.back() = sizeZ; break; } // Rest an die letzte Schicht
+        }
+        if (h < 1e-3) break;
+        z += h;
+        tops.push_back(z);
+        last = h;
+    }
+    return tops;
+}
+
 } // namespace
 
 struct Cancelled {};
@@ -316,15 +368,20 @@ SliceResult slice(const TopoDS_Shape& bodyIn, const PrinterProfile& pp, const Pr
 
         // --- Schichtkonturen ----------------------------------------------------
         std::vector<double> tops;
-        for (double z = pp.firstLayerHeight; z <= res.sizeZ + 1e-6; z += pp.layerHeight) tops.push_back(z);
+        if (pp.adaptiveLayers && res.sizeZ >= pp.firstLayerHeight) {
+            tops = adaptiveTops(tris, res.sizeZ, pp);
+        } else {
+            for (double z = pp.firstLayerHeight; z <= res.sizeZ + 1e-6; z += pp.layerHeight) tops.push_back(z);
+        }
         if (tops.empty()) { res.error = "Teil ist niedriger als eine Schicht"; return res; }
 
         const size_t n = tops.size();
+        std::vector<double> heights(n);
+        for (size_t i = 0; i < n; ++i) heights[i] = i == 0 ? tops[0] : tops[i] - tops[i - 1];
         std::vector<Paths> region(n);
         for (size_t i = 0; i < n; ++i) {
             report(0.05 + 0.30 * static_cast<double>(i) / static_cast<double>(n));
-            const double h = i == 0 ? pp.firstLayerHeight : pp.layerHeight;
-            const double zMid = tops[i] - h / 2.0;
+            const double zMid = tops[i] - heights[i] / 2.0;
             Paths raw;
             for (const auto& loop : sliceAt(tris, zMid)) raw.push_back(toPath(loop));
             ClipperLib::Clipper c;
@@ -344,11 +401,11 @@ SliceResult slice(const TopoDS_Shape& bodyIn, const PrinterProfile& pp, const Pr
         const bool hasEnforcer = std::any_of(modifiers.begin(), modifiers.end(),
             [](const PrintModifier& m) { return m.role == PrintModifier::Role::SupportEnforcer; });
         if ((mode != SupportMode::None || hasEnforcer) && n > 1) {
-            const double allowed = pp.layerHeight * std::tan(pp.supportAngle * M_PI / 180.0);
+            const double tanA = std::tan(pp.supportAngle * M_PI / 180.0);
             // Ueberhang je Schicht: was nicht von der Schicht darunter (plus erlaubtem Versatz) getragen wird
             std::vector<Paths> overhang(n);
             for (size_t i = 1; i < n; ++i) {
-                Paths o = boolean(region[i], offset(region[i - 1], allowed), ClipperLib::ctDifference);
+                Paths o = boolean(region[i], offset(region[i - 1], heights[i] * tanA), ClipperLib::ctDifference);
                 // Kleinstflaechen und Kanten-Artefakte entfernen
                 o = offset(offset(o, -w / 2), w / 2);
                 Paths big;
@@ -356,7 +413,7 @@ SliceResult slice(const TopoDS_Shape& bodyIn, const PrinterProfile& pp, const Pr
                     if (std::abs(ClipperLib::Area(p)) / (kScale * kScale) >= pp.supportMinArea) big.push_back(p);
                 overhang[i] = mode == SupportMode::None ? Paths{} : big;
                 // Erzwungene Stuetzen: jede nach unten zeigende Flaeche im Modifikator
-                const double zMid = tops[i] - pp.layerHeight / 2;
+                const double zMid = tops[i] - heights[i] / 2;
                 Paths forced = roleFootprint(PrintModifier::Role::SupportEnforcer, zMid);
                 if (!forced.empty()) {
                     forced = boolean(boolean(region[i], region[i - 1], ClipperLib::ctDifference), forced, ClipperLib::ctIntersection);
@@ -381,7 +438,7 @@ SliceResult slice(const TopoDS_Shape& bodyIn, const PrinterProfile& pp, const Pr
                     s = boolean(s, below[jj], ClipperLib::ctDifference);
                     carry = boolean(carry, below[jj], ClipperLib::ctDifference);
                 }
-                const double zMid = tops[jj] - (jj == 0 ? pp.firstLayerHeight : pp.layerHeight) / 2;
+                const double zMid = tops[jj] - heights[jj] / 2;
                 const Paths blocked = roleFootprint(PrintModifier::Role::SupportBlocker, zMid);
                 if (!blocked.empty()) {
                     s = boolean(s, blocked, ClipperLib::ctDifference);
@@ -400,7 +457,7 @@ SliceResult slice(const TopoDS_Shape& bodyIn, const PrinterProfile& pp, const Pr
             report(0.50 + 0.30 * static_cast<double>(i) / static_cast<double>(n));
             SlicedLayer& L = res.layers[i];
             L.z = tops[i];
-            L.height = i == 0 ? pp.firstLayerHeight : pp.layerHeight;
+            L.height = heights[i];
 
             if (i == 0) {
                 const int brimLoops = static_cast<int>(std::lround(pp.brimWidth / w));
@@ -530,7 +587,11 @@ SliceResult slice(const TopoDS_Shape& bodyIn, const PrinterProfile& pp, const Pr
         g.comment("Erzeugt mit FormWerk");
         {
             std::ostringstream s;
-            s << std::fixed << std::setprecision(2) << "Schichthoehe: " << pp.layerHeight << " mm, Schichten: " << n;
+            if (pp.adaptiveLayers)
+                s << std::fixed << std::setprecision(2) << "Variable Schichthoehe: " << pp.adaptiveMinHeight << " bis "
+                  << pp.adaptiveMaxHeight << " mm, Schichten: " << n;
+            else
+                s << std::fixed << std::setprecision(2) << "Schichthoehe: " << pp.layerHeight << " mm, Schichten: " << n;
             g.comment(s.str());
         }
         g.startGcode();

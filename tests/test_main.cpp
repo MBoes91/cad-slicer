@@ -13,6 +13,7 @@
 #include "core/Measure.h"
 #include <BRepPrimAPI_MakeCylinder.hxx>
 #include <BRepPrimAPI_MakeCone.hxx>
+#include <BRepPrimAPI_MakeSphere.hxx>
 #include <BRepAlgoAPI_Fuse.hxx>
 #include <BRepAlgoAPI_Cut.hxx>
 #include <BRepCheck_Analyzer.hxx>
@@ -1183,6 +1184,37 @@ static void testIroning()
     CHECK(all.second.filamentMm - off.second.filamentMm < 0.2 * off.second.filamentMm);
 }
 
+static void testAdaptiveLayers()
+{
+    fw::PrinterProfile pp;
+    pp.adaptiveLayers = true;
+    // Kugel: oben/unten flach -> duenne Schichten, am Aequator senkrecht -> dicke
+    const auto r = fw::slice(BRepPrimAPI_MakeSphere(gp_Pnt(0, 0, 10), 10).Shape(), pp);
+    CHECK(r.ok);
+    double hEq = 0, hTop = 0, hMinSeen = 1, hMaxSeen = 0;
+    for (const auto& L : r.layers) {
+        const double zMid = L.z - L.height / 2;
+        if (std::abs(zMid - 10) < 0.3) hEq = std::max(hEq, L.height);
+        if (zMid > 18.5 && zMid < 19.5) hTop = std::max(hTop, L.height);
+        hMinSeen = std::min(hMinSeen, L.height);
+        hMaxSeen = std::max(hMaxSeen, L.height);
+    }
+    std::printf("Variable Schichthoehe Kugel: %zu Schichten, Aequator %.2f, oben %.2f, %.2f..%.2f mm\n",
+                r.layers.size(), hEq, hTop, hMinSeen, hMaxSeen);
+    CHECK(std::abs(r.layers.back().z - 20.0) < 1e-6);
+    CHECK(hEq > 0.25 && hTop < 0.1);
+    CHECK(hMinSeen >= 0.04 && hMaxSeen <= 0.28 + 1e-9);
+    CHECK(r.layers.size() > 20 / 0.28 && r.layers.size() < 20 / 0.08);
+    // Senkrechter Zylinder: alles in der groessten Schichthoehe
+    const auto c = fw::slice(BRepPrimAPI_MakeCylinder(10, 14).Shape(), pp);
+    CHECK(c.ok);
+    int thick = 0;
+    for (size_t i = 1; i < c.layers.size(); ++i) if (std::abs(c.layers[i].height - 0.28) < 1e-6) ++thick;
+    std::printf("Variable Schichthoehe Zylinder: %zu Schichten, %d mit 0,28 mm\n", c.layers.size(), thick);
+    CHECK(thick >= static_cast<int>(c.layers.size()) - 3);
+    CHECK(c.gcode.find("Variable Schichthoehe") != std::string::npos);
+}
+
 static void testArrange()
 {
     // Vier Quader 60x40x10, einer 150x30x5 (laenger als die halbe Breite), einer zu gross
@@ -1513,6 +1545,7 @@ int main()
     testBridges();
     testOverhangs();
     testIroning();
+    testAdaptiveLayers();
     testWorkFeatures();
     testThread();
     testPlacement();
