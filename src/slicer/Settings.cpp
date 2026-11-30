@@ -129,6 +129,11 @@ const std::vector<SettingDef>& settingDefs()
           "Wo jede Wandlinie beginnt und endet; dort bleibt eine kleine Naht sichtbar. Kürzester Weg: am schnellsten. "
           "Hinten: auf der Rückseite gesammelt. In Ecken: versteckt in Innenecken bzw. scharfen Kanten, Schicht für Schicht übereinander. "
           "Zufällig: über den Umfang verteilt, keine sichtbare Linie (gut für runde Teile). Zum Punkt: möglichst nahe an X/Y unten."),
+        B("thin_walls", "Wände", "Dünne Wände drucken", &P::thinWalls, false,
+          "Stellen, die schmaler als zwei Linien sind (feine Rippen, kleine Schrift, spitze Ecken), werden als eine Linie "
+          "mit genau passender Breite gedruckt, statt doppelt oder gar nicht."),
+        D("thin_min_width", "Wände", "Dünnste Linie", &P::thinMinWidth, 0.1, 0.4, "mm", true,
+          "Noch schmalere Stellen werden weggelassen."),
         B("fuzzy_skin", "Wände", "Fuzzy Skin (raue Oberfläche)", &P::fuzzySkin, false,
           "Die Außenwand zittert zufällig ein paar Zehntel hin und her: raue, griffige Oberfläche, die Schichtlinien und "
           "kleine Fehler versteckt. Gut für Griffe und Gehäuse. Die erste Schicht bleibt glatt."),

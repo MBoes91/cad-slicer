@@ -1,5 +1,6 @@
 #include "slicer/Slicer.h"
 #include "slicer/GcodeWriter.h"
+#include "slicer/ThinWalls.h"
 
 #include <clipper.hpp>
 
@@ -826,8 +827,33 @@ SliceResult sliceImpl(const TopoDS_Shape& bodyIn, const PrinterProfile& pp, cons
             }
 
             // Waende von innen nach aussen
+            // Duenne Stellen (schmaler als zwei Linien) abtrennen: dort eine Mittellinie mit passender Breite
+            Paths wallSrc = region[i];
+            if (pp.thinWalls && pp.perimeters > 0) {
+                const Paths open = offset(offset(region[i], -w), w);
+                Paths thinArea = boolean(region[i], open, ClipperLib::ctDifference);
+                thinArea = offset(offset(thinArea, -0.01), 0.01);
+                if (!thinArea.empty()) {
+                    bool any = false;
+                    for (auto& isl : islands(thinArea)) {
+                        double area = 0;
+                        for (const auto& p : isl) area += ClipperLib::Area(p);
+                        area /= kScale * kScale;
+                        if (area < pp.thinMinWidth * w) continue;
+                        std::vector<Polygon2> polys;
+                        for (const auto& p : isl) polys.push_back(toPoly(p));
+                        for (auto& tl : medialLines(polys, pp.thinMinWidth, 2 * w, w)) {
+                            ToolPath tp{PathType::ThinWall, std::move(tl.points), false};
+                            tp.width = std::move(tl.width);
+                            L.paths.push_back(std::move(tp));
+                            any = true;
+                        }
+                    }
+                    if (any) wallSrc = open;
+                }
+            }
             for (int k = pp.perimeters - 1; k >= 0; --k)
-                addLoops(L.paths, offset(region[i], -(w / 2 + k * w)),
+                addLoops(L.paths, offset(wallSrc, -(w / 2 + k * w)),
                          k == 0 ? PathType::OuterWall : PathType::InnerWall);
             if (pp.fuzzySkin && i > 0) {
                 unsigned seed = static_cast<unsigned>(i) * 2654435761u + 17u;
@@ -996,11 +1022,36 @@ SliceResult sliceImpl(const TopoDS_Shape& bodyIn, const PrinterProfile& pp, cons
             std::vector<ToolPath> ordered;
             Vec2 pos{g.x(), g.y()};
             const std::vector<PathType> order = pp.outerWallFirst
-                ? std::vector<PathType>{PathType::Skirt, PathType::Brim, PathType::OuterWall, PathType::InnerWall, PathType::Bridge, PathType::Solid, PathType::Infill, PathType::Support, PathType::Ironing}
-                : std::vector<PathType>{PathType::Skirt, PathType::Brim, PathType::InnerWall, PathType::OuterWall, PathType::Bridge, PathType::Solid, PathType::Infill, PathType::Support, PathType::Ironing};
+                ? std::vector<PathType>{PathType::Skirt, PathType::Brim, PathType::OuterWall, PathType::ThinWall, PathType::InnerWall, PathType::Bridge, PathType::Solid, PathType::Infill, PathType::Support, PathType::Ironing}
+                : std::vector<PathType>{PathType::Skirt, PathType::Brim, PathType::InnerWall, PathType::OuterWall, PathType::ThinWall, PathType::Bridge, PathType::Solid, PathType::Infill, PathType::Support, PathType::Ironing};
             const auto seamMode = static_cast<SeamPosition>(pp.seamPosition);
             std::vector<Vec2> seamsHere;
             for (PathType t : order) {
+                if (t == PathType::ThinWall) {
+                    // Offene Linien mit Breite je Punkt: gierig nach Leerweg ordnen, beim Umdrehen die Breiten mitdrehen
+                    std::vector<ToolPath> thinPaths;
+                    for (auto& tp : L.paths)
+                        if (tp.type == t) thinPaths.push_back(tp);
+                    std::vector<bool> usedT(thinPaths.size(), false);
+                    for (size_t c = 0; c < thinPaths.size(); ++c) {
+                        size_t best = 0; bool rev = false; double bestD = 1e300;
+                        for (size_t j = 0; j < thinPaths.size(); ++j) {
+                            if (usedT[j]) continue;
+                            const double d0 = dist2(pos, thinPaths[j].points.front()), d1 = dist2(pos, thinPaths[j].points.back());
+                            if (d0 < bestD) { bestD = d0; best = j; rev = false; }
+                            if (d1 < bestD) { bestD = d1; best = j; rev = true; }
+                        }
+                        usedT[best] = true;
+                        ToolPath tp = std::move(thinPaths[best]);
+                        if (rev) {
+                            std::reverse(tp.points.begin(), tp.points.end());
+                            std::reverse(tp.width.begin(), tp.width.end());
+                        }
+                        pos = tp.points.back();
+                        ordered.push_back(std::move(tp));
+                    }
+                    continue;
+                }
                 const bool isWall = t == PathType::OuterWall || t == PathType::InnerWall;
                 std::vector<Polygon2> loops, lines;
                 for (auto& tp : L.paths)
@@ -1104,7 +1155,7 @@ SliceResult sliceImpl(const TopoDS_Shape& bodyIn, const PrinterProfile& pp, cons
             auto speedFor = [&](PathType t) {
                 double speed = pp.printSpeed;
                 switch (t) {
-                case PathType::OuterWall: speed = pp.outerWallSpeed; break;
+                case PathType::OuterWall: case PathType::ThinWall: speed = pp.outerWallSpeed; break;
                 case PathType::InnerWall: speed = pp.innerWallSpeed; break;
                 case PathType::Solid: speed = pp.topBottomSpeed; break;
                 case PathType::Skirt: case PathType::Brim: speed = pp.firstLayerSpeed; break;
@@ -1147,7 +1198,7 @@ SliceResult sliceImpl(const TopoDS_Shape& bodyIn, const PrinterProfile& pp, cons
             int overhangFan = -1; // Lueftereinstellung vor dem aktuellen Ueberhang
             for (const auto& tp : L.paths) {
                 if (firstPath || tp.type != current) {
-                    static const char* names[] = {"SKIRT", "WALL-OUTER", "WALL-INNER", "SKIN", "FILL", "SKIRT", "SUPPORT", "BRIDGE", "IRONING"};
+                    static const char* names[] = {"SKIRT", "WALL-OUTER", "WALL-INNER", "SKIN", "FILL", "SKIRT", "SUPPORT", "BRIDGE", "IRONING", "WALL-OUTER"};
                     g.comment(std::string("TYPE:") + names[static_cast<int>(tp.type)]);
                     if (tp.type == PathType::Bridge && g.fan() != pp.bridgeFan) {
                         restoreFan = g.fan();
@@ -1185,7 +1236,9 @@ SliceResult sliceImpl(const TopoDS_Shape& bodyIn, const PrinterProfile& pp, cons
                         overhangFan = -1;
                     }
                     const Vec2& b = tp.points[(k + 1) % m];
-                    g.extrudeTo(b.x, b.y, slowed(segSpeed(tp, k, speed)), L.height, flow);
+                    double segFlow = flow;
+                    if (tp.width.size() == m) segFlow *= 0.5 * (tp.width[k] + tp.width[(k + 1) % m]) / w;
+                    g.extrudeTo(b.x, b.y, slowed(segSpeed(tp, k, speed)), L.height, segFlow);
                 }
                 if (overhangFan >= 0) {
                     if (g.fan() != overhangFan) g.setFan(overhangFan);

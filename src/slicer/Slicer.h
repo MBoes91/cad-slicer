@@ -13,13 +13,14 @@
 
 namespace fw {
 
-enum class PathType { Skirt, OuterWall, InnerWall, Solid, Infill, Brim, Support, Bridge, Ironing };
+enum class PathType { Skirt, OuterWall, InnerWall, Solid, Infill, Brim, Support, Bridge, Ironing, ThinWall };
 
 struct ToolPath {
     PathType type;
     Polygon2 points;
     bool closed;
     std::vector<unsigned char> overhang = {}; // je Abschnitt: 1 = liegt ueber Luft (nur Waende)
+    std::vector<float> width = {};            // je Punkt: Linienbreite in mm (duenne Waende; leer = Standard)
 };
 
 struct SlicedLayer {

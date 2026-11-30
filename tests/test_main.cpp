@@ -1604,6 +1604,50 @@ static void testFuzzySkin()
     CHECK(r0max - r0min < 0.02);
 }
 
+static void testThinWalls()
+{
+    // Sockel 20 x 20 x 2, darauf zwei Rippen: 0,6 mm und 0,3 mm breit, 15 mm lang, 4 mm hoch
+    TopoDS_Shape body = BRepPrimAPI_MakeBox(20, 20, 2).Shape();
+    body = BRepAlgoAPI_Fuse(body, BRepPrimAPI_MakeBox(gp_Pnt(2, 4, 2), 15, 0.6, 4).Shape()).Shape();
+    body = BRepAlgoAPI_Fuse(body, BRepPrimAPI_MakeBox(gp_Pnt(2, 12, 2), 15, 0.3, 4).Shape()).Shape();
+    fw::PrinterProfile pp;
+    pp.skirtLoops = 0;
+    const auto r = fw::slice(body, pp);
+    CHECK(r.ok);
+    const auto& L = r.layers[20]; // z = 4,2: nur Rippen
+    int thin = 0, outer = 0;
+    std::vector<double> widths;
+    double len = 0;
+    for (const auto& tp : L.paths) {
+        if (tp.type == fw::PathType::OuterWall) ++outer;
+        if (tp.type != fw::PathType::ThinWall) continue;
+        ++thin;
+        double wsum = 0;
+        for (float wd : tp.width) wsum += wd;
+        widths.push_back(wsum / static_cast<double>(tp.width.size()));
+        for (size_t k = 1; k < tp.points.size(); ++k)
+            len += std::hypot(tp.points[k].x - tp.points[k - 1].x, tp.points[k].y - tp.points[k - 1].y);
+    }
+    std::sort(widths.begin(), widths.end());
+    std::printf("Duenne Waende: %d Linien (Breiten", thin);
+    for (double wd : widths) std::printf(" %.2f", wd);
+    std::printf(" mm), Laenge %.1f mm, %d Aussenwand-Schleifen\n", len, outer);
+    CHECK(thin == 2 && outer == 0);
+    if (widths.size() == 2) {
+        CHECK(std::abs(widths[0] - 0.3) < 0.08);
+        CHECK(std::abs(widths[1] - 0.6) < 0.08);
+    }
+    CHECK(len > 2 * 15 * 0.85 && len < 2 * 15 * 1.02);
+    // Ohne die Funktion: die 0,3-mm-Rippe fehlt, die 0,6er wird als doppelte Schleife gedruckt
+    pp.thinWalls = false;
+    const auto r2 = fw::slice(body, pp);
+    int outer2 = 0;
+    for (const auto& tp : r2.layers[20].paths) outer2 += tp.type == fw::PathType::OuterWall;
+    CHECK(outer2 == 1);
+    // G-Code: duenne Linien foerdern weniger
+    CHECK(r.gcode.find(";TYPE:WALL-OUTER") != std::string::npos);
+}
+
 static void testColorChange()
 {
     fw::PrinterProfile pp;
@@ -1975,6 +2019,7 @@ int main()
     testSeamModes();
     testScaleCalibration();
     testFuzzySkin();
+    testThinWalls();
     testWorkFeatures();
     testThread();
     testPlacement();

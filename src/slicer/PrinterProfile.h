@@ -104,6 +104,9 @@ struct PrinterProfile {
     // Waende
     int perimeters = 2;
     bool outerWallFirst = false;
+    // Duenne Waende: Bereiche schmaler als zwei Linien als eine Linie mit passender Breite drucken
+    bool thinWalls = true;
+    double thinMinWidth = 0.2;         // mm, schmaler wird nicht gedruckt
     // Fuzzy Skin: Aussenwand mit zufaelligem Zittern fuer eine raue, griffige Oberflaeche
     bool fuzzySkin = false;
     double fuzzyThickness = 0.3;       // mm, Ausschlag (gesamt)

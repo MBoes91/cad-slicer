@@ -22,6 +22,7 @@ Quantity_Color colorFor(fw::PathType t, bool current)
     case fw::PathType::Infill: return c(0.20, 0.65, 0.35);
     case fw::PathType::Bridge: return c(0.25, 0.45, 0.95);
     case fw::PathType::Ironing: return c(0.92, 0.90, 0.98);
+    case fw::PathType::ThinWall: return c(0.98, 0.40, 0.62);
     }
     return c(1, 1, 1);
 }
