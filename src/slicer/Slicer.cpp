@@ -238,7 +238,7 @@ struct Cancelled {};
 gp_Vec bedPlacement(const TopoDS_Shape& body, const PrinterProfile& pp, double offX, double offY)
 {
     Bnd_Box box;
-    BRepBndLib::Add(body, box);
+    BRepBndLib::AddOptimal(body, box, Standard_False, Standard_False);
     if (box.IsVoid()) return {};
     double x0, y0, z0, x1, y1, z1;
     box.Get(x0, y0, z0, x1, y1, z1);
@@ -257,7 +257,7 @@ SliceResult slice(const TopoDS_Shape& bodyIn, const PrinterProfile& pp, const Pr
     try {
         // --- Teil auf dem Bett platzieren ------------------------------------
         Bnd_Box box;
-        BRepBndLib::Add(bodyIn, box);
+        BRepBndLib::AddOptimal(bodyIn, box, Standard_False, Standard_False);
         double x0, y0, z0, x1, y1, z1;
         box.Get(x0, y0, z0, x1, y1, z1);
         res.sizeX = x1 - x0; res.sizeY = y1 - y0; res.sizeZ = z1 - z0;
@@ -564,9 +564,45 @@ SliceResult slice(const TopoDS_Shape& bodyIn, const PrinterProfile& pp, const Pr
             }
             L.paths = std::move(ordered);
 
+            // Ueberhaenge: Wandabschnitte ausserhalb der (um den erlaubten Versatz erweiterten) Schicht darunter
+            if (pp.overhangDetect && i > 0) {
+                const double allowed = L.height * std::tan(std::min(89.0, pp.overhangAngle) * M_PI / 180.0);
+                const Paths supported = offset(region[i - 1], allowed - w / 2);
+                const Paths zone = boolean(offset(region[i], w), supported, ClipperLib::ctDifference);
+                if (!zone.empty()) {
+                    for (auto& tp : L.paths) {
+                        if (tp.type != PathType::OuterWall && tp.type != PathType::InnerWall) continue;
+                        // Lange Abschnitte unterteilen, damit nur der ueberhaengende Teil langsam wird
+                        Polygon2 pts;
+                        const size_t m = tp.points.size();
+                        for (size_t k = 0; k < m; ++k) {
+                            const Vec2& a = tp.points[k];
+                            pts.push_back(a);
+                            if (k + 1 == m && !tp.closed) break;
+                            const Vec2& b = tp.points[(k + 1) % m];
+                            const int parts = static_cast<int>(std::sqrt(dist2(a, b)) / 1.0);
+                            for (int s = 1; s < parts; ++s) {
+                                const double t = static_cast<double>(s) / parts;
+                                pts.push_back({a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t});
+                            }
+                        }
+                        const size_t segs = tp.closed ? pts.size() : pts.size() - 1;
+                        std::vector<unsigned char> flags(segs, 0);
+                        bool any = false;
+                        for (size_t k = 0; k < segs; ++k) {
+                            const Vec2& a = pts[k];
+                            const Vec2& b = pts[(k + 1) % pts.size()];
+                            if (insideRegion(zone, {(a.x + b.x) / 2, (a.y + b.y) / 2})) { flags[k] = 1; any = true; }
+                        }
+                        if (any) { tp.points = std::move(pts); tp.overhang = std::move(flags); }
+                    }
+                }
+            }
+
             PathType current = PathType::Infill;
             bool firstPath = true;
             int restoreFan = -1;
+            int overhangFan = -1; // Lueftereinstellung vor dem aktuellen Ueberhang
             for (const auto& tp : L.paths) {
                 if (firstPath || tp.type != current) {
                     static const char* names[] = {"SKIRT", "WALL-OUTER", "WALL-INNER", "SKIN", "FILL", "SKIRT", "SUPPORT", "BRIDGE"};
@@ -595,10 +631,24 @@ SliceResult slice(const TopoDS_Shape& bodyIn, const PrinterProfile& pp, const Pr
                 const double flow = tp.type == PathType::Bridge ? pp.bridgeFlowPercent / 100.0 : 1.0;
 
                 g.travel(tp.points.front().x, tp.points.front().y);
-                for (size_t k = 1; k < tp.points.size(); ++k)
-                    g.extrudeTo(tp.points[k].x, tp.points[k].y, speed, L.height, flow);
-                if (tp.closed)
-                    g.extrudeTo(tp.points.front().x, tp.points.front().y, speed, L.height, flow);
+                const size_t m = tp.points.size();
+                const size_t segs = tp.closed ? m : m - 1;
+                for (size_t k = 0; k < segs; ++k) {
+                    const bool over = k < tp.overhang.size() && tp.overhang[k];
+                    if (over && overhangFan < 0) {
+                        overhangFan = g.fan();
+                        if (overhangFan != pp.overhangFan) g.setFan(pp.overhangFan);
+                    } else if (!over && overhangFan >= 0) {
+                        if (g.fan() != overhangFan) g.setFan(overhangFan);
+                        overhangFan = -1;
+                    }
+                    const Vec2& b = tp.points[(k + 1) % m];
+                    g.extrudeTo(b.x, b.y, over ? std::min(speed, pp.overhangSpeed) : speed, L.height, flow);
+                }
+                if (overhangFan >= 0) {
+                    if (g.fan() != overhangFan) g.setFan(overhangFan);
+                    overhangFan = -1;
+                }
             }
             if (restoreFan >= 0) g.setFan(restoreFan);
         }

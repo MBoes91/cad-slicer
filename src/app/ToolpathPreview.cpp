@@ -43,13 +43,16 @@ void ToolpathPreview::Compute(const Handle(PrsMgr_PresentationManager)&,
         const auto& L = m_result.layers[static_cast<size_t>(i)];
         for (const auto& tp : L.paths) {
             const Quantity_Color col = colorFor(tp.type, i == last);
+            const double k0 = i == last ? 1.0 : 0.75;
+            const Quantity_Color over(1.0 * k0, 0.85 * k0, 0.10 * k0, Quantity_TOC_sRGB); // Ueberhang: gelb
             const size_t n = tp.points.size();
             const size_t segs = tp.closed ? n : n - 1;
             for (size_t k = 0; k < segs; ++k) {
                 const auto& a = tp.points[k];
                 const auto& b = tp.points[(k + 1) % n];
-                arr->AddVertex(gp_Pnt(a.x, a.y, L.z), col);
-                arr->AddVertex(gp_Pnt(b.x, b.y, L.z), col);
+                const bool o = k < tp.overhang.size() && tp.overhang[k];
+                arr->AddVertex(gp_Pnt(a.x, a.y, L.z), o ? over : col);
+                arr->AddVertex(gp_Pnt(b.x, b.y, L.z), o ? over : col);
             }
         }
     }

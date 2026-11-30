@@ -125,6 +125,12 @@ struct PrinterProfile {
     double supportSpeed = 50.0;
     double supportMinArea = 1.0;       // mm2
 
+    // Ueberhaenge: Wandabschnitte, die steiler als overhangAngle ueber die Schicht darunter ragen
+    bool overhangDetect = true;
+    double overhangAngle = 45.0;       // Grad von der Senkrechten
+    double overhangSpeed = 15.0;       // mm/s
+    int overhangFan = 100;             // %
+
     // Bruecken (Flaechen ueber Luft, nur an den Enden aufliegend)
     bool bridgeDetect = true;
     double bridgeSpeed = 25.0;         // mm/s

@@ -169,6 +169,14 @@ const std::vector<SettingDef>& settingDefs()
         D("support_min_area", "Stützen", "Kleinste Stützfläche", &P::supportMinArea, 0, 50, "mm²", true,
           "Kleinere Überhangflächen werden nicht gestützt."),
 
+        B("overhang_detect", "Überhänge", "Überhänge langsamer drucken", &P::overhangDetect, false,
+          "Wandabschnitte, die über die Schicht darunter hinausragen, werden langsamer und mit voller Kühlung gedruckt. "
+          "So hängen steile Überhänge weniger durch und rollen sich nicht auf."),
+        D("overhang_angle", "Überhänge", "Überhang ab", &P::overhangAngle, 10, 80, "°", false,
+          "Neigung von der Senkrechten, ab der eine Wand als Überhang gilt. 45° ist für PLA ein guter Wert."),
+        D("overhang_speed", "Überhänge", "Geschwindigkeit Überhänge", &P::overhangSpeed, 5, 100, "mm/s", false),
+        I("overhang_fan", "Überhänge", "Lüfter bei Überhängen", &P::overhangFan, 0, 100, "%", true),
+
         B("bridge_detect", "Brücken", "Brücken erkennen", &P::bridgeDetect, false,
           "Flächen, die über Luft gespannt sind, werden in einem Zug von Auflage zu Auflage gedruckt: "
           "eigene Richtung, langsamer, mit voller Kühlung. Das gibt saubere Unterseiten ohne Stützen."),

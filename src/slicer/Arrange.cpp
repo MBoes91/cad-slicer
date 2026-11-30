@@ -103,7 +103,7 @@ ArrangeResult arrangeOnBed(const std::vector<TopoDS_Shape>& parts, double W, dou
     for (size_t i = 0; i < parts.size(); ++i) {
         if (parts[i].IsNull()) continue;
         Bnd_Box b;
-        BRepBndLib::Add(parts[i], b);
+        BRepBndLib::AddOptimal(parts[i], b, Standard_False, Standard_False);
         if (b.IsVoid()) continue;
         Item it{};
         it.index = static_cast<int>(i);
@@ -154,7 +154,7 @@ ArrangeResult arrangeOnBed(const std::vector<TopoDS_Shape>& parts, double W, dou
                 // 90 Grad um Z: (x, y) -> (-y, x); neue Unterkante links/vorne aus dem Begrenzungsquader
                 rot.SetRotation(gp_Ax1(gp_Pnt(0, 0, 0), gp_Dir(0, 0, 1)), M_PI / 2);
                 Bnd_Box b;
-                BRepBndLib::Add(BRepBuilderAPI_Transform(s, rot, true).Shape(), b);
+                BRepBndLib::AddOptimal(BRepBuilderAPI_Transform(s, rot, true).Shape(), b, Standard_False, Standard_False);
                 double x1, y1, z0, z1;
                 b.Get(x0, y0, z0, x1, y1, z1);
             }

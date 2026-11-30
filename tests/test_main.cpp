@@ -12,6 +12,7 @@
 #include "core/RibDraft.h"
 #include "core/Measure.h"
 #include <BRepPrimAPI_MakeCylinder.hxx>
+#include <BRepPrimAPI_MakeCone.hxx>
 #include <BRepAlgoAPI_Fuse.hxx>
 #include <BRepAlgoAPI_Cut.hxx>
 #include <BRepCheck_Analyzer.hxx>
@@ -1112,6 +1113,37 @@ static void testBridges()
     CHECK(fw::deserializeProfile(fw::serializeProfile(pp), q) && !q.bridgeDetect && q.bridgeSpeed == 18);
 }
 
+static void testOverhangs()
+{
+    auto countOverhang = [](const fw::SliceResult& r) {
+        size_t over = 0, segs = 0;
+        for (size_t i = 1; i < r.layers.size(); ++i)
+            for (const auto& tp : r.layers[i].paths) {
+                if (tp.type != fw::PathType::OuterWall) continue;
+                segs += tp.closed ? tp.points.size() : tp.points.size() - 1;
+                for (auto f : tp.overhang) over += f;
+            }
+        return std::pair<size_t, size_t>(over, segs);
+    };
+    fw::PrinterProfile pp;
+    // Umgedrehter Kegel, Wand 61 Grad geneigt: ueberall Ueberhang
+    const auto cone = fw::slice(BRepPrimAPI_MakeCone(2, 20, 10).Shape(), pp);
+    // Senkrechter Zylinder: kein Ueberhang
+    const auto cyl = fw::slice(BRepPrimAPI_MakeCylinder(10, 10).Shape(), pp);
+    // Steiler Kegel (30 Grad): unter 45 Grad, kein Ueberhang
+    const auto steep = fw::slice(BRepPrimAPI_MakeCone(5, 5 + 10 * std::tan(30 * M_PI / 180), 10).Shape(), pp);
+    CHECK(cone.ok && cyl.ok && steep.ok);
+    const auto c = countOverhang(cone), z = countOverhang(cyl), s = countOverhang(steep);
+    std::printf("Ueberhang: Kegel %zu/%zu, Zylinder %zu/%zu, steil %zu/%zu\n", c.first, c.second, z.first, z.second, s.first, s.second);
+    CHECK(c.first > c.second * 9 / 10);
+    CHECK(z.first == 0 && s.first == 0);
+    CHECK(cone.gcode.find("G1 F900 ") != std::string::npos);  // 15 mm/s
+    CHECK(cone.estimatedSeconds > cyl.estimatedSeconds);
+    pp.overhangDetect = false;
+    const auto off = fw::slice(BRepPrimAPI_MakeCone(2, 20, 10).Shape(), pp);
+    CHECK(countOverhang(off).first == 0);
+}
+
 static void testArrange()
 {
     // Vier Quader 60x40x10, einer 150x30x5 (laenger als die halbe Breite), einer zu gross
@@ -1440,6 +1472,7 @@ int main()
     testMeasure();
     testArrange();
     testBridges();
+    testOverhangs();
     testWorkFeatures();
     testThread();
     testPlacement();

@@ -19,6 +19,7 @@ struct ToolPath {
     PathType type;
     Polygon2 points;
     bool closed;
+    std::vector<unsigned char> overhang = {}; // je Abschnitt: 1 = liegt ueber Luft (nur Waende)
 };
 
 struct SlicedLayer {
