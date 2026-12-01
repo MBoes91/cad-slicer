@@ -16,7 +16,8 @@ enum class HeightEventType {
     SpeedPercent,   // M220 S<value>
     FlowPercent,    // M221 S<value>
     CustomGcode,    // freier G-Code
-    RetractLength   // Rueckzugslaenge in mm (z. B. fuer den Rueckzugstest)
+    RetractLength,  // Rueckzugslaenge in mm (z. B. fuer den Rueckzugstest)
+    PressureAdvance // Linear Advance K (Marlin M900) bzw. Pressure Advance (Klipper)
 };
 const char* heightEventName(HeightEventType t);
 
@@ -136,6 +137,9 @@ struct PrinterProfile {
     // Rueckzug (Bowden)
     double retractLength = 5.0;
     double retractSpeed = 45.0;
+    // Linear Advance (Marlin, M900 K) bzw. Pressure Advance (Klipper): gleicht den Druckaufbau in der Duese aus
+    int pressureAdvanceMode = 0;       // 0 = aus, 1 = Marlin M900, 2 = Klipper
+    double pressureAdvance = 0.0;      // K-Wert (Marlin Bowden typ. 0,3–1,0) bzw. Sekunden (Klipper Bowden 0,3–0,9)
     double retractMinTravel = 1.5;
     double zHop = 0.0;
     // Fahrwege innerhalb des Teils (Combing): kein Rueckzug, keine Faeden auf der Oberflaeche

@@ -19,6 +19,7 @@ public:
     void startGcode();
     void endGcode();
     void setFan(int percent);
+    void writeAdvance(double k);
     void moveZ(double z);
     void travel(double x, double y);
     // Leerfahrt ueber Zwischenpunkte innerhalb des Teils, ohne Rueckzug (Combing)

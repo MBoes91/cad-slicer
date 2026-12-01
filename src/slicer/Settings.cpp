@@ -20,6 +20,7 @@ const char* heightEventName(HeightEventType t)
     case HeightEventType::FlowPercent: return "Fluss";
     case HeightEventType::CustomGcode: return "Eigener G-Code";
     case HeightEventType::RetractLength: return "Rückzugslänge";
+    case HeightEventType::PressureAdvance: return "Linear/Pressure Advance";
     }
     return "?";
 }
@@ -187,6 +188,12 @@ const std::vector<SettingDef>& settingDefs()
           "Gegen Fäden. Ender 3 V2 (Bowden): 4 bis 6 mm."),
         D("retract_speed", "Rückzug", "Rückzugsgeschwindigkeit", &P::retractSpeed, 5, 100, "mm/s"),
         D("retract_min_travel", "Rückzug", "Rückzug ab Leerweg", &P::retractMinTravel, 0, 20, "mm", true),
+        C("pressure_advance_mode", "Rückzug", "Linear/Pressure Advance", &P::pressureAdvanceMode,
+          {"Aus", "Marlin (M900 K)", "Klipper (SET_PRESSURE_ADVANCE)"}, false,
+          "Gleicht den Druckaufbau in der Düse aus: sauberere Ecken, gleichmäßige Linien. Marlin braucht eine Firmware mit "
+          "aktiviertem Linear Advance (Ender-3-V2-Originalfirmware: meist nicht). Wert mit Prüfen › Kalibrieren › Linear Advance ermitteln."),
+        D("pressure_advance", "Rückzug", "K-Wert / Advance", &P::pressureAdvance, 0, 2, "", true,
+          "Marlin K (Bowden meist 0,3–1,0) bzw. Klipper pressure_advance (Bowden meist 0,3–0,9)."),
         B("combing", "Rückzug", "Fahrwege im Teil (Combing)", &P::combing, false,
           "Leerfahrten bleiben innerhalb des Teils und umfahren Löcher und Aussparungen, statt über die Kante zu fahren. "
           "Innerhalb des Teils wird nicht zurückgezogen: weniger Fäden, weniger Verschleiß am Filament, schnellerer Druck."),

@@ -1965,6 +1965,21 @@ static void testCalibration()
     // E-Schritte: 93 Schritte, 100 angefordert, 95 gefoerdert -> 97,89
     CHECK(std::abs(fw::eStepsFromMeasurement(93, 100, 95) - 97.894) < 0.01);
     CHECK(fw::eStepsSaveGcode(97.89).find("M92 E97.89") != std::string::npos);
+
+    // Linear Advance (Marlin): K 0..0,1 in 0,02er-Schritten -> 6 Abschnitte, M900 im G-Code
+    {
+        const auto pa = fw::pressureAdvanceTower(pp, 1, 0, 0.1, 0.02);
+        CHECK(pa.sections.size() == 6 && pa.profile.pressureAdvanceMode == 1);
+        const auto r = fw::slice(pa.shape, pa.profile);
+        CHECK(r.error.empty());
+        CHECK(r.gcode.find("M900 K0") != std::string::npos && r.gcode.find("M900 K0.1") != std::string::npos);
+        std::printf("Linear-Advance-Turm: %zu Abschnitte, %zu Schichten\n", pa.sections.size(), r.layers.size());
+        // Klipper
+        const auto pk = fw::pressureAdvanceTower(pp, 2, 0, 0.05, 0.01);
+        const auto rk = fw::slice(pk.shape, pk.profile);
+        CHECK(rk.gcode.find("SET_PRESSURE_ADVANCE ADVANCE=0.05") != std::string::npos);
+        CHECK(rk.gcode.find("M900") == std::string::npos);
+    }
 }
 
 static void testDimensionalAccuracy()

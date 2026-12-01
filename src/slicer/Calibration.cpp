@@ -171,6 +171,54 @@ CalibrationPrint retractionTest(const PrinterProfile& base, double from, double 
     return cp;
 }
 
+CalibrationPrint pressureAdvanceTower(const PrinterProfile& base, int mode, double from, double to, double step)
+{
+    CalibrationPrint cp;
+    cp.name = "Linear-Advance-Turm";
+    cp.profile = base;
+    cp.profile.pressureAdvanceMode = std::clamp(mode, 1, 2);
+    step = std::max(0.001, std::abs(step));
+    if (to < from) std::swap(from, to);
+    const int count = std::clamp(static_cast<int>(std::floor((to - from) / step + 1e-6)) + 1, 1, 20);
+    const double sectionH = 5.0, floor = 1.0, side = 40.0, wall = 2 * base.lineWidth;
+    const double h = floor + count * sectionH;
+    // Hohles Viereck: Ecken zeigen Ausbeulen (zu wenig) bzw. Luecken (zu viel)
+    TopoDS_Shape shape = box(0, 0, 0, side, side, h);
+    shape = BRepAlgoAPI_Cut(shape, box(wall, wall, floor, side - wall, side - wall, h + 1)).Shape();
+    for (int i = 1; i < count; ++i) {
+        const double z = floor + i * sectionH;
+        shape = BRepAlgoAPI_Cut(shape, box(-0.5, side / 2 - 1, z - 0.3, 0.4, side / 2 + 1, z + 0.3)).Shape();
+    }
+    cp.shape = shape;
+    for (int i = 0; i < count; ++i) {
+        const double k = from + i * step;
+        CalibrationSection s;
+        s.z0 = floor + i * sectionH;
+        s.z1 = s.z0 + sectionH;
+        s.value = k;
+        s.label = (cp.profile.pressureAdvanceMode == 2 ? "Advance " : "K ") + fmt(k, 3);
+        cp.sections.push_back(s);
+        if (i == 0) {
+            cp.profile.pressureAdvance = k;
+        } else {
+            HeightEvent e;
+            e.z = s.z0;
+            e.type = HeightEventType::PressureAdvance;
+            e.value = k;
+            cp.profile.events.push_back(e);
+        }
+    }
+    // Schnell und mit wechselnder Geschwindigkeit, damit der Effekt sichtbar wird
+    cp.profile.perimeters = 2;
+    cp.profile.outerWallSpeed = std::max(base.outerWallSpeed, 80.0);
+    cp.profile.innerWallSpeed = std::max(base.innerWallSpeed, 80.0);
+    cp.profile.topLayers = 0;
+    cp.profile.infillDensity = 0;
+    cp.profile.minLayerTime = 0;
+    cp.profile.supportMode = static_cast<int>(SupportMode::None);
+    return cp;
+}
+
 double flowCubeWall(const PrinterProfile& p)
 {
     return 2 * p.lineWidth;

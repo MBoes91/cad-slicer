@@ -47,8 +47,9 @@ void GcodeWriter::startGcode()
           << "M82 ; absolutes Extrudieren\n"
           << "G21 ; Millimeter\n"
           << "G90 ; absolute Koordinaten\n"
-          << expand(m_p.startGcode) << '\n'
-          << "G92 E0\n"
+          << expand(m_p.startGcode) << '\n';
+    if (m_p.pressureAdvanceMode != 0) writeAdvance(m_p.pressureAdvance);
+    m_out << "G92 E0\n"
           << "M107\n";
     // Position nach dem Start-G-Code ist unbekannt: erste Fahrt immer mit Rueckzug-Logik
     m_x = -1000; m_y = -1000; m_z = 2.0; m_e = 0;
@@ -93,11 +94,24 @@ void GcodeWriter::heightEvent(const HeightEvent& e)
     case HeightEventType::SpeedPercent: m_out << "M220 S" << v << '\n'; break;
     case HeightEventType::FlowPercent: m_out << "M221 S" << v << '\n'; break;
     case HeightEventType::CustomGcode: m_out << e.gcode << '\n'; break;
+    case HeightEventType::PressureAdvance:
+        writeAdvance(e.value);
+        break;
     case HeightEventType::RetractLength:
         m_retractLen = std::max(0.0, e.value);
         m_out << ";Rueckzug ab hier: " << std::setprecision(3) << m_retractLen << " mm\n";
         break;
     }
+}
+
+void GcodeWriter::writeAdvance(double k)
+{
+    const auto old = m_out.precision();
+    m_out << std::fixed << std::setprecision(3);
+    if (m_p.pressureAdvanceMode == 2) m_out << "SET_PRESSURE_ADVANCE ADVANCE=" << std::max(0.0, k) << " ; Pressure Advance\n";
+    else m_out << "M900 K" << std::max(0.0, k) << " ; Linear Advance\n";
+    m_out.unsetf(std::ios::fixed);
+    m_out.precision(old);
 }
 
 void GcodeWriter::setFan(int percent)

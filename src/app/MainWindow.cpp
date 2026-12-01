@@ -958,6 +958,60 @@ void MainWindow::cmdCalibrate()
         });
         tabs->addTab(w, makeIcon(Icon::Calibrate), QString::fromUtf8("Rückzug"));
     }
+    // 2b. Linear / Pressure Advance
+    {
+        auto* w = new QWidget;
+        auto* f = new QFormLayout(w);
+        f->addRow(hint(QString::fromUtf8("Hohler Turm mit scharfen Ecken, schnell gedruckt. Alle 5 mm steigt der Wert (Kerben links zählen). "
+                                         "Zu wenig: Ecken beulen aus, Linienenden dick. Zu viel: Ecken abgerundet, Lücken nach Ecken. "
+                                         "Nimm den Abschnitt mit den saubersten Ecken. Marlin braucht eine Firmware mit Linear Advance.")));
+        auto* mode = new QComboBox;
+        mode->addItems({"Marlin (M900 K)", "Klipper (SET_PRESSURE_ADVANCE)"});
+        mode->setCurrentIndex(m_profile.pressureAdvanceMode == 2 ? 1 : 0);
+        auto* from = spinD(0, 2, 0, 0.01, 3, "");
+        auto* to = spinD(0, 2, 1.0, 0.01, 3, "");
+        auto* step = spinD(0.005, 0.5, 0.1, 0.005, 3, "");
+        f->addRow("Firmware", mode);
+        f->addRow("Unten", from);
+        f->addRow("Oben", to);
+        f->addRow("Schritt", step);
+        auto* table = new QLabel;
+        table->setTextFormat(Qt::RichText);
+        f->addRow("Abschnitte", table);
+        auto* gen = new QPushButton(QString::fromUtf8("G-Code für den Turm speichern …"));
+        auto* prev = new QPushButton("Vorschau");
+        f->addRow(genRow(gen, prev));
+        auto make = [=] { return fw::pressureAdvanceTower(m_profile, mode->currentIndex() + 1, from->value(), to->value(), step->value()); };
+        connect(prev, &QPushButton::clicked, &dlg, [=] { preview(make()); });
+        auto* best = new QComboBox;
+        auto* apply = new QPushButton(QString::fromUtf8("Übernehmen"));
+        auto* row = new QHBoxLayout;
+        row->addWidget(best, 1);
+        row->addWidget(apply);
+        f->addRow(QString::fromUtf8("Bester Abschnitt"), row);
+        auto refresh = [=] {
+            const auto cp = make();
+            best->clear();
+            for (const auto& sct : cp.sections) best->addItem(QString::fromStdString(sct.label), sct.value);
+            table->setText(sectionList(cp));
+        };
+        refresh();
+        for (QDoubleSpinBox* sb : {from, to, step}) connect(sb, &QDoubleSpinBox::valueChanged, &dlg, refresh);
+        connect(mode, &QComboBox::currentIndexChanged, &dlg, [=](int i) {
+            // typische Bereiche: Marlin Bowden K 0..1, Klipper Bowden 0..1 (Direkt: kleiner)
+            refresh();
+            (void)i;
+        });
+        connect(gen, &QPushButton::clicked, &dlg, [=] { sliceAndSave(make(), "linear-advance-turm.gcode"); });
+        connect(apply, &QPushButton::clicked, &dlg, [=] {
+            m_profile.pressureAdvanceMode = mode->currentIndex() + 1;
+            m_profile.pressureAdvance = best->currentData().toDouble();
+            saveProfile();
+            status->setText(QString::fromUtf8("Übernommen: %1 %2.").arg(mode->currentIndex() == 1 ? "Pressure Advance" : "Linear Advance K")
+                                .arg(m_profile.pressureAdvance, 0, 'f', 3));
+        });
+        tabs->addTab(w, makeIcon(Icon::Calibrate), "Linear Advance");
+    }
 
     // 3. Fluss
     {

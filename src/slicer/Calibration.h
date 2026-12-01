@@ -31,6 +31,10 @@ CalibrationPrint temperatureTower(const PrinterProfile& base, int hottest, int c
 // Rueckzugstest: zwei Saeulen, zwischen denen die Duese hin und her faehrt; je Abschnitt eine laengere Rueckzugslaenge.
 CalibrationPrint retractionTest(const PrinterProfile& base, double from, double to, double step);
 
+// Linear/Pressure-Advance-Turm: hohles Viereck mit scharfen Ecken, schnell gedruckt; je 5-mm-Abschnitt
+// ein hoeherer Wert (Kerben zaehlen). mode: 1 = Marlin M900, 2 = Klipper.
+CalibrationPrint pressureAdvanceTower(const PrinterProfile& base, int mode, double from, double to, double step);
+
 // Flusstest: Hohlwuerfel mit genau zwei Wandlinien, ohne Deckel und ohne Fuellung.
 CalibrationPrint flowCube(const PrinterProfile& base);
 // Erwartete Wandstaerke des Flusstests (zwei Linienbreiten)
