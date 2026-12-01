@@ -36,6 +36,9 @@
 #include "core/SpaceMouseHid.h"
 #include "core/Lithophane.h"
 #include "core/Recovery.h"
+#include "core/Gears.h"
+#include <BRepMesh_IncrementalMesh.hxx>
+#include <BRepAlgoAPI_Common.hxx>
 #include <filesystem>
 #include <BRepBuilderAPI_Transform.hxx>
 
@@ -820,6 +823,79 @@ static void testRecovery()
     CHECK(fw::listRecovery(dir).empty());
     std::filesystem::remove_all(std::filesystem::u8path(dir), ec);
     std::printf("Wiederherstellung: Sichern, Auflisten, Entfernen ok\n");
+}
+
+static void testGears()
+{
+    auto vol = [](const TopoDS_Shape& s) { GProp_GProps g; BRepGProp::VolumeProperties(s, g); return g.Mass(); };
+    auto valid = [](const TopoDS_Shape& s) { return !s.IsNull() && BRepCheck_Analyzer(s).IsValid(); };
+    fw::GearParams g;
+    g.module = 1; g.teeth = 20; g.width = 8; g.bore = 5; g.boreFlat = 2;
+    const fw::GearInfo gi = fw::gearInfo(g);
+    CHECK(std::abs(gi.pitchDiameter - 20) < 1e-9 && std::abs(gi.tipDiameter - 22) < 1e-9);
+    const TopoDS_Shape spur = fw::makeGear(g);
+    const double vSpur = vol(spur);
+    // Zwischen Fusskreisscheibe und Kopfkreisscheibe (minus Bohrung)
+    const double lo = M_PI * 8.75 * 8.75 * 8 - M_PI * 2.5 * 2.5 * 8, hi = M_PI * 11 * 11 * 8;
+    std::printf("Stirnrad m1 z20: %.1f mm3 (%.1f .. %.1f), gueltig %d\n", vSpur, lo, hi, valid(spur) ? 1 : 0);
+    CHECK(valid(spur) && vSpur > lo && vSpur < hi);
+    // Gegenrad: Achsabstand und Eingriff ohne Durchdringung
+    CHECK(std::abs(fw::gearCenterDistance(g, 30) - 25) < 1e-9);
+    fw::GearParams g2 = g;
+    g2.teeth = 30; g2.bore = 0; g2.boreFlat = 0;
+    gp_Trsf t2;
+    t2.SetRotation(gp_Ax1(gp::Origin(), gp::DZ()), fw::matingGearRotation(30));
+    gp_Trsf mv;
+    mv.SetTranslation(gp_Vec(fw::gearCenterDistance(g, 30), 0, 0));
+    const TopoDS_Shape mate = BRepBuilderAPI_Transform(fw::makeGear(g2), mv * t2, true).Shape();
+    const double overlap = vol(BRepAlgoAPI_Common(spur, mate).Shape());
+    std::printf("Zahnradpaar 20/30: Ueberschneidung %.4f mm3\n", overlap);
+    CHECK(overlap < 0.05);
+    // Gegenprobe: verdreht greifen die Zaehne ineinander (also wirklich im Eingriff)
+    gp_Trsf t3;
+    t3.SetRotation(gp_Ax1(gp::Origin(), gp::DZ()), fw::matingGearRotation(30) + 0.3 * 2 * M_PI / 30);
+    const double clash = vol(BRepAlgoAPI_Common(spur, BRepBuilderAPI_Transform(fw::makeGear(g2), mv * t3, true).Shape()).Shape());
+    CHECK(clash > 1.0);
+    // Schraeg- und Pfeilverzahnung
+    g.helixAngle = 20; g.boreFlat = 0;
+    const TopoDS_Shape hel = fw::makeGear(g);
+    CHECK(valid(hel) && std::abs(vol(hel) - vSpur) / vSpur < 0.15);
+    g.herringbone = true; g.hubDiameter = 12; g.hubHeight = 4;
+    const TopoDS_Shape hb = fw::makeGear(g);
+    CHECK(valid(hb) && vol(hb) > vol(hel));
+    // Zahnstange
+    fw::RackParams r;
+    r.teeth = 10;
+    const TopoDS_Shape rack = fw::makeRack(r);
+    Bnd_Box rb;
+    BRepBndLib::Add(rack, rb);
+    double x0, y0, z0, x1, y1, z1;
+    rb.Get(x0, y0, z0, x1, y1, z1);
+    CHECK(valid(rack) && std::abs((x1 - x0) - 10 * M_PI) < 0.01 && std::abs(y1 - 1.0) < 0.01);
+    // Druckfeder rund: Volumen ~ Drahtquerschnitt * Drahtlaenge
+    fw::SpringParams sp;
+    sp.groundEnds = false;
+    const TopoDS_Shape spring = fw::makeCompressionSpring(sp);
+    const double pitch = (sp.length - sp.wire) / sp.coils, R = sp.outerDiameter / 2 - sp.wire / 2;
+    const double wireLen = sp.coils * std::sqrt(std::pow(2 * M_PI * R, 2) + pitch * pitch);
+    const double vExp = M_PI * sp.wire * sp.wire / 4 * wireLen;
+    std::printf("Druckfeder: %.1f mm3 (erwartet %.1f), gueltig %d\n", vol(spring), vExp, valid(spring) ? 1 : 0);
+    CHECK(valid(spring) && std::abs(vol(spring) - vExp) / vExp < 0.03);
+    sp.groundEnds = true; sp.endRings = true; sp.rectangular = true; sp.wireHeight = 1.5;
+    const TopoDS_Shape spring2 = fw::makeCompressionSpring(sp);
+    BRepMesh_IncrementalMesh(spring2, 0.02);
+    Bnd_Box sb;
+    BRepBndLib::Add(spring2, sb, true);
+    sb.Get(x0, y0, z0, x1, y1, z1);
+    std::printf("Feder mit Ringen: z %.3f .. %.3f\n", z0, z1);
+    CHECK(valid(spring2) && std::abs(z0) < 0.05 && std::abs(z1 - sp.length) < 0.05);
+    // Spiralfeder
+    fw::SpiralSpringParams ss;
+    const TopoDS_Shape spiral = fw::makeSpiralSpring(ss);
+    CHECK(valid(spiral) && vol(spiral) > 100);
+    bool threw = false;
+    try { g.teeth = 3; fw::makeGear(g); } catch (const std::exception&) { threw = true; }
+    CHECK(threw);
 }
 
 static void testLithophane()
@@ -2887,6 +2963,7 @@ int main()
     testVaseMode();
     testLithophane();
     testRecovery();
+    testGears();
     testAutoOrient();
     testPlacement();
     testSplit();

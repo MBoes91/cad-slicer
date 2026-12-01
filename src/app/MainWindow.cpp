@@ -15,6 +15,7 @@
 #include "slicer/Cost.h"
 #include "core/ThreeMF.h"
 #include "core/Lithophane.h"
+#include "core/Gears.h"
 #include "slicer/Settings.h"
 #include "core/PrintPlacement.h"
 #include "core/Thread.h"
@@ -964,6 +965,405 @@ void MainWindow::cmdLithophane()
     m_modified = true;
     updateTitle();
     m_view->fitAll();
+}
+
+// --- Zahnrad- und Federgenerator ---------------------------------------------------------------
+
+namespace {
+
+// Vorschau: Stirnschnitt der Zahnraeder bzw. Seitenansicht der Feder
+QPixmap generatorPreview(int kind, const fw::GearParams& g, bool pair, int teeth2, const fw::RackParams& r,
+                         const fw::SpringParams& sp, const fw::SpiralSpringParams& ss, QString* error)
+{
+    QPixmap pm(360, 260);
+    pm.fill(QColor(250, 251, 253));
+    QPainter p(&pm);
+    p.setRenderHint(QPainter::Antialiasing);
+    std::vector<QPolygonF> polys;
+    std::vector<std::pair<QPointF, double>> circles; // Bohrungen / Teilkreise
+    try {
+        if (kind == 0) {
+            auto add = [&](const fw::GearParams& gp, double dx, double rot) {
+                QPolygonF poly;
+                const double c = std::cos(rot), s = std::sin(rot);
+                for (const auto& [x, y] : fw::gearProfile(gp)) poly << QPointF(dx + c * x - s * y, c * y + s * x);
+                polys.push_back(poly);
+                circles.push_back({QPointF(dx, 0), gp.bore / 2});
+            };
+            add(g, 0, 0);
+            if (pair) {
+                fw::GearParams g2 = g;
+                g2.teeth = teeth2;
+                g2.helixAngle = -g.helixAngle;
+                add(g2, fw::gearCenterDistance(g, teeth2), fw::matingGearRotation(teeth2));
+            }
+        } else if (kind == 1) {
+            // Zahnstange: Kontur aus dem Koerper waere aufwendig, daher direkt zeichnen
+            const double pitch = M_PI * r.module, ta = std::tan(r.pressureAngle * M_PI / 180);
+            const double s = pitch / 2 - r.backlash, tipHalf = std::max(0.05 * r.module, s / 2 - r.module * ta),
+                         rootHalf = s / 2 + 1.25 * r.module * ta;
+            QPolygonF poly;
+            poly << QPointF(0, -1.25 * r.module - r.height) << QPointF(r.teeth * pitch, -1.25 * r.module - r.height);
+            for (int k = r.teeth - 1; k >= 0; --k) {
+                const double c = (k + 0.5) * pitch;
+                poly << QPointF(std::min(c + rootHalf, (k + 1) * pitch), -1.25 * r.module) << QPointF(c + tipHalf, r.module)
+                     << QPointF(c - tipHalf, r.module) << QPointF(std::max(c - rootHalf, k * pitch), -1.25 * r.module);
+            }
+            polys.push_back(poly);
+        } else if (kind == 2) {
+            // Seitenansicht: Zickzack der Drahtmitte
+            const double axial = sp.rectangular ? sp.wireHeight : sp.wire;
+            const double R = sp.outerDiameter / 2 - sp.wire / 2;
+            const double pitch = (sp.length - axial) / std::max(0.25, sp.coils);
+            QPolygonF line;
+            const int steps = std::max(8, static_cast<int>(sp.coils * 24));
+            for (int i = 0; i <= steps; ++i) {
+                const double a = sp.coils * 2 * M_PI * i / steps;
+                line << QPointF(R * std::cos(a), axial / 2 + pitch * a / (2 * M_PI));
+            }
+            p.save();
+            const double sc = std::min(300.0 / (sp.outerDiameter + 2), 220.0 / (sp.length + 2));
+            p.translate(180, 240);
+            p.scale(sc, -sc);
+            p.setPen(QPen(QColor(64, 96, 140), std::max(sp.wire, 0.2), Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+            p.drawPolyline(line);
+            p.setPen(QPen(QColor(140, 150, 165), 0, Qt::DashLine));
+            p.drawLine(QPointF(-sp.outerDiameter / 2 - 1, 0), QPointF(sp.outerDiameter / 2 + 1, 0));
+            p.drawLine(QPointF(-sp.outerDiameter / 2 - 1, sp.length), QPointF(sp.outerDiameter / 2 + 1, sp.length));
+            p.restore();
+            return pm;
+        } else {
+            const double hubR = ss.innerDiameter / 2 + ss.hubWall;
+            const double gap = (ss.outerDiameter / 2 - ss.strip - hubR) / std::max(0.25, ss.turns);
+            QPolygonF poly;
+            const int steps = std::max(60, static_cast<int>(ss.turns * 72));
+            for (int i = 0; i <= steps; ++i) {
+                const double a = ss.turns * 2 * M_PI * i / steps, rr = hubR + gap * a / (2 * M_PI);
+                poly << QPointF(rr * std::cos(a), rr * std::sin(a));
+            }
+            const double sc = 220.0 / (ss.outerDiameter + 4);
+            p.translate(180, 130);
+            p.scale(sc, -sc);
+            p.setPen(QPen(QColor(64, 96, 140), std::max(ss.strip, 0.2)));
+            p.drawPolyline(poly);
+            p.setBrush(QColor(196, 208, 224));
+            p.setPen(QPen(QColor(64, 96, 140), 0));
+            p.drawEllipse(QPointF(0, 0), hubR, hubR);
+            p.setBrush(QColor(250, 251, 253));
+            p.drawEllipse(QPointF(0, 0), ss.innerDiameter / 2, ss.innerDiameter / 2);
+            return pm;
+        }
+    } catch (const std::exception& e) {
+        if (error) *error = QString::fromUtf8(e.what());
+        p.setPen(QColor(180, 40, 40));
+        p.drawText(pm.rect(), Qt::AlignCenter | Qt::TextWordWrap, QString::fromUtf8(e.what()));
+        return pm;
+    }
+    QRectF box;
+    for (const auto& poly : polys) box = box.isNull() ? poly.boundingRect() : box.united(poly.boundingRect());
+    const double sc = std::min(330.0 / box.width(), 230.0 / box.height());
+    p.translate(180 - box.center().x() * sc, 130 + box.center().y() * sc);
+    p.scale(sc, -sc);
+    for (const auto& poly : polys) {
+        p.setPen(QPen(QColor(40, 60, 90), 0));
+        p.setBrush(QColor(196, 208, 224));
+        p.drawPolygon(poly);
+    }
+    for (const auto& [c, rr] : circles) {
+        if (rr <= 0) continue;
+        p.setBrush(QColor(250, 251, 253));
+        p.drawEllipse(c, rr, rr);
+    }
+    return pm;
+}
+
+} // namespace
+
+void MainWindow::insertGeneratedBody(const TopoDS_Shape& shape, const std::string& base, const std::string& source)
+{
+    if (!m_docOpen) {
+        if (!maybeSave()) return;
+        exitPrintEnvironment();
+        m_doc.clear(base);
+        m_filePath.clear();
+        m_slice = fw::SliceResult{};
+        resetHistory();
+        m_docOpen = true;
+        showModel();
+    }
+    m_doc.addFeature(std::make_shared<fw::ImportFeature>(m_doc.nextName(base), shape, source));
+    rebuild(true);
+    m_modified = true;
+    updateTitle();
+    m_view->fitAll();
+}
+
+void MainWindow::cmdGenerator(int startTab)
+{
+    if (m_editFeature || m_pickingPlane || m_editSketch) return;
+    QSettings st;
+    st.beginGroup("generator");
+    QDialog dlg(this);
+    dlg.setWindowTitle(startTab >= 2 ? "Federgenerator" : "Zahnradgenerator");
+    auto* lay = new QHBoxLayout(&dlg);
+    auto* tabs = new QTabWidget;
+    lay->addWidget(tabs, 1);
+    auto* right = new QVBoxLayout;
+    auto* preview = new QLabel;
+    preview->setFixedSize(360, 260);
+    preview->setFrameShape(QFrame::StyledPanel);
+    right->addWidget(preview);
+    auto* info = new QLabel;
+    info->setWordWrap(true);
+    info->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    info->setMinimumHeight(110);
+    info->setAlignment(Qt::AlignTop | Qt::AlignLeft);
+    right->addWidget(info);
+    right->addStretch();
+    auto* box = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+    box->button(QDialogButtonBox::Ok)->setText(QString::fromUtf8("Einfügen"));
+    right->addWidget(box);
+    lay->addLayout(right);
+    connect(box, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
+    connect(box, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+
+    std::vector<std::function<void()>> savers;
+    auto spin = [&](QFormLayout* f, const QString& label, const QString& key, double def, double lo, double hi,
+                    double step, int dec, const QString& suffix, const QString& tip = {}) {
+        auto* s = new QDoubleSpinBox;
+        s->setRange(lo, hi);
+        s->setDecimals(dec);
+        s->setSingleStep(step);
+        s->setSuffix(suffix);
+        s->setValue(st.value(key, def).toDouble());
+        if (!tip.isEmpty()) s->setToolTip(tip);
+        f->addRow(label, s);
+        savers.push_back([&st, s, key] { st.setValue(key, s->value()); });
+        return s;
+    };
+    auto ispin = [&](QFormLayout* f, const QString& label, const QString& key, int def, int lo, int hi) {
+        auto* s = new QSpinBox;
+        s->setRange(lo, hi);
+        s->setValue(st.value(key, def).toInt());
+        f->addRow(label, s);
+        savers.push_back([&st, s, key] { st.setValue(key, s->value()); });
+        return s;
+    };
+    auto check = [&](QFormLayout* f, const QString& label, const QString& key, bool def) {
+        auto* c = new QCheckBox(label);
+        c->setChecked(st.value(key, def).toBool());
+        f->addRow(QString(), c);
+        savers.push_back([&st, c, key] { st.setValue(key, c->isChecked()); });
+        return c;
+    };
+    const QString mm = " mm", deg = QString::fromUtf8(" °");
+
+    // Stirnrad
+    auto* pg = new QWidget;
+    auto* fg = new QFormLayout(pg);
+    auto* gModule = spin(fg, "Modul", "modul", 1.0, 0.3, 10, 0.25, 2, mm, QString::fromUtf8("Zahngröße; beide Räder eines Paares brauchen denselben Modul. Für FDM ab 1 mm."));
+    auto* gTeeth = ispin(fg, QString::fromUtf8("Zähne"), "zaehne", 20, 6, 300);
+    auto* gWidth = spin(fg, "Breite", "breite", 8, 1, 200, 1, 1, mm);
+    auto* gType = new QComboBox;
+    gType->addItems({"Geradverzahnt", QString::fromUtf8("Schrägverzahnt"), "Pfeilverzahnt (Doppelschräg)"});
+    gType->setCurrentIndex(st.value("art", 0).toInt());
+    fg->addRow("Verzahnung", gType);
+    auto* gHelix = spin(fg, QString::fromUtf8("Schrägungswinkel"), "schraeg", 20, 5, 45, 1, 0, deg);
+    auto* gPressure = spin(fg, "Eingriffswinkel", "eingriff", 20, 14.5, 30, 0.5, 1, deg);
+    auto* gBacklash = spin(fg, "Flankenspiel", "spiel", 0.15, 0, 1, 0.05, 2, mm, QString::fromUtf8("Macht jeden Zahn etwas dünner, damit gedruckte Räder nicht klemmen"));
+    auto* gBore = spin(fg, "Bohrung", "bohrung", 5, 0, 100, 0.5, 2, mm, "0 = keine Bohrung");
+    auto* gFlat = check(fg, QString::fromUtf8("D-Abflachung (Motorwelle)"), "abflachung", false);
+    auto* gHub = spin(fg, QString::fromUtf8("Naben-Ø"), "nabe", 0, 0, 200, 1, 1, mm, "0 = keine Nabe");
+    auto* gHubH = spin(fg, QString::fromUtf8("Nabenhöhe"), "nabeh", 5, 0, 100, 1, 1, mm);
+    auto* gPair = check(fg, "Gegenrad mit erzeugen", "paar", false);
+    auto* gTeeth2 = ispin(fg, QString::fromUtf8("Zähne Gegenrad"), "zaehne2", 40, 6, 300);
+    tabs->addTab(pg, "Stirnrad");
+
+    // Zahnstange
+    auto* pr = new QWidget;
+    auto* fr = new QFormLayout(pr);
+    auto* rModule = spin(fr, "Modul", "zs_modul", 1.0, 0.3, 10, 0.25, 2, mm);
+    auto* rTeeth = ispin(fr, QString::fromUtf8("Zähne"), "zs_zaehne", 20, 1, 500);
+    auto* rWidth = spin(fr, "Breite", "zs_breite", 8, 1, 200, 1, 1, mm);
+    auto* rHeight = spin(fr, QString::fromUtf8("Rückenhöhe"), "zs_ruecken", 5, 0.5, 100, 0.5, 1, mm);
+    auto* rPressure = spin(fr, "Eingriffswinkel", "zs_eingriff", 20, 14.5, 30, 0.5, 1, deg);
+    auto* rBacklash = spin(fr, "Flankenspiel", "zs_spiel", 0.15, 0, 1, 0.05, 2, mm);
+    tabs->addTab(pr, "Zahnstange");
+
+    // Druckfeder
+    auto* ps = new QWidget;
+    auto* fs = new QFormLayout(ps);
+    auto* sOuter = spin(fs, QString::fromUtf8("Außen-Ø"), "df_aussen", 20, 3, 300, 1, 1, mm);
+    auto* sRect = check(fs, QString::fromUtf8("Rechteckquerschnitt (für den 3D-Druck)"), "df_rechteck", true);
+    auto* sWire = spin(fs, QString::fromUtf8("Draht-Ø / Breite"), "df_draht", 2, 0.4, 30, 0.1, 2, mm);
+    auto* sWireH = spin(fs, QString::fromUtf8("Höhe Querschnitt"), "df_drahth", 1.6, 0.4, 30, 0.1, 2, mm);
+    auto* sLen = spin(fs, QString::fromUtf8("Länge (entspannt)"), "df_laenge", 30, 2, 500, 1, 1, mm);
+    auto* sCoils = spin(fs, "Windungen", "df_windungen", 6, 0.5, 100, 0.5, 1, "");
+    auto* sGround = check(fs, "Enden plan", "df_plan", true);
+    auto* sRings = check(fs, QString::fromUtf8("Geschlossene Endringe"), "df_ringe", true);
+    auto* sLeft = check(fs, QString::fromUtf8("Linksgängig"), "df_links", false);
+    tabs->addTab(ps, "Druckfeder");
+
+    // Spiralfeder
+    auto* pss = new QWidget;
+    auto* fss = new QFormLayout(pss);
+    auto* qInner = spin(fss, QString::fromUtf8("Bohrung Innenring"), "sf_innen", 5, 0.5, 100, 0.5, 1, mm);
+    auto* qHub = spin(fss, QString::fromUtf8("Wand Innenring"), "sf_wand", 2, 0.5, 30, 0.5, 1, mm);
+    auto* qOuter = spin(fss, QString::fromUtf8("Außen-Ø"), "sf_aussen", 40, 10, 400, 1, 1, mm);
+    auto* qStrip = spin(fss, "Banddicke", "sf_band", 0.8, 0.3, 10, 0.1, 2, mm, QString::fromUtf8("Mehrere Düsenbreiten sind stabiler, z. B. 0,8 mm = 2 Linien"));
+    auto* qTurns = spin(fss, "Windungen", "sf_windungen", 4, 0.5, 30, 0.5, 1, "");
+    auto* qHeight = spin(fss, QString::fromUtf8("Höhe"), "sf_hoehe", 5, 0.5, 100, 0.5, 1, mm);
+    auto* qLoop = check(fss, QString::fromUtf8("Öse am äußeren Ende"), "sf_oese", true);
+    tabs->addTab(pss, "Spiralfeder");
+    tabs->setCurrentIndex(std::clamp(startTab, 0, 3));
+
+    fw::GearParams g;
+    fw::RackParams r;
+    fw::SpringParams sp;
+    fw::SpiralSpringParams ss;
+    auto collect = [&] {
+        g.module = gModule->value();
+        g.teeth = gTeeth->value();
+        g.width = gWidth->value();
+        g.helixAngle = gType->currentIndex() == 0 ? 0 : gHelix->value();
+        g.herringbone = gType->currentIndex() == 2;
+        g.pressureAngle = gPressure->value();
+        g.backlash = gBacklash->value();
+        g.bore = gBore->value();
+        g.boreFlat = gFlat->isChecked() && g.bore > 0 ? g.bore * 0.4 : 0; // 5 mm Welle: Flaeche bei 2 mm (4,5-mm-Mass ueber Flaeche)
+        g.hubDiameter = gHub->value();
+        g.hubHeight = gHub->value() > 0 ? gHubH->value() : 0;
+        r.module = rModule->value();
+        r.teeth = rTeeth->value();
+        r.width = rWidth->value();
+        r.height = rHeight->value();
+        r.pressureAngle = rPressure->value();
+        r.backlash = rBacklash->value();
+        sp.outerDiameter = sOuter->value();
+        sp.wire = sWire->value();
+        sp.wireHeight = sWireH->value();
+        sp.rectangular = sRect->isChecked();
+        sp.length = sLen->value();
+        sp.coils = sCoils->value();
+        sp.groundEnds = sGround->isChecked();
+        sp.endRings = sRings->isChecked();
+        sp.leftHand = sLeft->isChecked();
+        ss.innerDiameter = qInner->value();
+        ss.hubWall = qHub->value();
+        ss.outerDiameter = qOuter->value();
+        ss.strip = qStrip->value();
+        ss.turns = qTurns->value();
+        ss.height = qHeight->value();
+        ss.outerLoop = qLoop->isChecked();
+    };
+    auto refresh = [&] {
+        collect();
+        gHelix->setEnabled(gType->currentIndex() > 0);
+        gHubH->setEnabled(gHub->value() > 0);
+        gTeeth2->setEnabled(gPair->isChecked());
+        gFlat->setEnabled(gBore->value() > 0);
+        sWireH->setEnabled(sRect->isChecked());
+        const int t = tabs->currentIndex();
+        dlg.setWindowTitle(t >= 2 ? "Federgenerator" : "Zahnradgenerator");
+        QString err;
+        preview->setPixmap(generatorPreview(t, g, gPair->isChecked(), gTeeth2->value(), r, sp, ss, &err));
+        QLocale de(QLocale::German);
+        auto n = [&](double v) { return de.toString(v, 'f', 2); };
+        QString text;
+        if (t == 0) {
+            const fw::GearInfo gi = fw::gearInfo(g);
+            text = QString::fromUtf8("Teilkreis-Ø: %1 mm<br>Kopfkreis-Ø: %2 mm<br>Fußkreis-Ø: %3 mm")
+                       .arg(n(gi.pitchDiameter), n(gi.tipDiameter), n(gi.rootDiameter));
+            if (gPair->isChecked()) {
+                const double a = fw::gearCenterDistance(g, gTeeth2->value());
+                text += QString::fromUtf8("<br><b>Achsabstand: %1 mm</b><br>Übersetzung: %2 : 1")
+                            .arg(n(a), de.toString(double(gTeeth2->value()) / g.teeth, 'f', 3));
+            }
+            if (g.teeth < 17 && g.helixAngle == 0)
+                text += QString::fromUtf8("<br><span style='color:#a05a00'>Unter 17 Zähnen werden die Zahnfüße schmal (Unterschnitt).</span>");
+        } else if (t == 1) {
+            text = QString::fromUtf8("Länge: %1 mm<br>Teilung: %2 mm<br>Passt zu Stirnrädern mit Modul %3")
+                       .arg(n(r.teeth * M_PI * r.module), n(M_PI * r.module), n(r.module));
+        } else if (t == 2) {
+            const double axial = sp.rectangular ? sp.wireHeight : sp.wire;
+            const double block = (sp.coils + 1) * axial;
+            text = QString::fromUtf8("Innen-Ø: %1 mm<br>Steigung: %2 mm<br>Blocklänge (zusammengedrückt): ca. %3 mm<br>Federweg: ca. %4 mm")
+                       .arg(n(sp.outerDiameter - 2 * sp.wire), n((sp.length - axial) / std::max(0.25, sp.coils)), n(block), n(std::max(0.0, sp.length - block)));
+        } else {
+            text = QString::fromUtf8("Flach liegend drucken. Innenring auf die Welle, Öse am Gehäuse einhängen.");
+        }
+        if (!err.isEmpty()) text += "<br><span style='color:#b02020'>" + err.toHtmlEscaped() + "</span>";
+        info->setText(text);
+        box->button(QDialogButtonBox::Ok)->setEnabled(err.isEmpty());
+    };
+    for (QObject* o : {static_cast<QObject*>(pg), static_cast<QObject*>(pr), static_cast<QObject*>(ps), static_cast<QObject*>(pss)}) {
+        for (QObject* c : o->children()) {
+            if (auto* d = dynamic_cast<QDoubleSpinBox*>(c)) connect(d, &QDoubleSpinBox::valueChanged, &dlg, refresh);
+            else if (auto* i = dynamic_cast<QSpinBox*>(c)) connect(i, &QSpinBox::valueChanged, &dlg, refresh);
+            else if (auto* cb = dynamic_cast<QCheckBox*>(c)) connect(cb, &QCheckBox::toggled, &dlg, refresh);
+            else if (auto* co = dynamic_cast<QComboBox*>(c)) connect(co, &QComboBox::currentIndexChanged, &dlg, refresh);
+        }
+    }
+    connect(tabs, &QTabWidget::currentChanged, &dlg, refresh);
+    refresh();
+    if (dlg.exec() != QDialog::Accepted) return;
+    for (auto& s : savers) s();
+    st.setValue("art", gType->currentIndex());
+    collect();
+
+    const int t = tabs->currentIndex();
+    QApplication::setOverrideCursor(Qt::WaitCursor);
+    statusBar()->showMessage(t >= 2 ? "Feder wird erzeugt …" : "Zahnrad wird erzeugt …");
+    QApplication::processEvents();
+    QString error;
+    std::vector<std::pair<TopoDS_Shape, std::string>> bodies;
+    QLocale de(QLocale::German);
+    try {
+        if (t == 0) {
+            const QString name = QString("Zahnrad m%1 z%2").arg(de.toString(g.module), QString::number(g.teeth));
+            bodies.push_back({fw::makeGear(g), name.toStdString()});
+            if (gPair->isChecked()) {
+                fw::GearParams g2 = g;
+                g2.teeth = gTeeth2->value();
+                g2.helixAngle = -g.helixAngle; // Gegenrad mit entgegengesetzter Schraegung
+                gp_Trsf rot, mv;
+                rot.SetRotation(gp_Ax1(gp::Origin(), gp::DZ()), fw::matingGearRotation(g2.teeth));
+                mv.SetTranslation(gp_Vec(fw::gearCenterDistance(g, g2.teeth), 0, 0));
+                const TopoDS_Shape s2 = BRepBuilderAPI_Transform(fw::makeGear(g2), mv * rot, true).Shape();
+                bodies.push_back({s2, QString("Zahnrad m%1 z%2").arg(de.toString(g.module), QString::number(g2.teeth)).toStdString()});
+            }
+        } else if (t == 1) {
+            bodies.push_back({fw::makeRack(r), QString("Zahnstange m%1 z%2").arg(de.toString(r.module), QString::number(r.teeth)).toStdString()});
+        } else if (t == 2) {
+            bodies.push_back({fw::makeCompressionSpring(sp), QString::fromUtf8("Druckfeder Ø%1 x %2").arg(de.toString(sp.outerDiameter), de.toString(sp.length)).toStdString()});
+        } else {
+            bodies.push_back({fw::makeSpiralSpring(ss), QString::fromUtf8("Spiralfeder Ø%1").arg(de.toString(ss.outerDiameter)).toStdString()});
+        }
+    } catch (const std::exception& e) {
+        error = QString::fromUtf8(e.what());
+    }
+    QApplication::restoreOverrideCursor();
+    statusBar()->clearMessage();
+    if (bodies.empty()) {
+        QMessageBox::warning(this, dlg.windowTitle(), QString::fromUtf8("Der Körper konnte nicht erzeugt werden.\n%1").arg(error));
+        return;
+    }
+    const std::string base = t == 0 ? "Zahnrad" : t == 1 ? "Zahnstange" : t == 2 ? "Druckfeder" : "Spiralfeder";
+    // Neben den vorhandenen Koerper legen: ueberlappende Booleans mit Verzahnungen dauern sehr lange
+    gp_Trsf place;
+    if (m_docOpen && !m_doc.body().IsNull()) {
+        Bnd_Box have, add;
+        BRepBndLib::Add(m_doc.body(), have);
+        for (const auto& b : bodies) BRepBndLib::Add(b.first, add);
+        if (!have.IsVoid() && !add.IsVoid()) {
+            double hx0, hy0, hz0, hx1, hy1, hz1, ax0, ay0, az0, ax1, ay1, az1;
+            have.Get(hx0, hy0, hz0, hx1, hy1, hz1);
+            add.Get(ax0, ay0, az0, ax1, ay1, az1);
+            place.SetTranslation(gp_Vec(hx0 - ax0, hy1 + 5 - ay0, hz0 - az0));
+        }
+    }
+    for (const auto& [shape, source] : bodies)
+        insertGeneratedBody(place.Form() == gp_Identity ? shape : BRepBuilderAPI_Transform(shape, place, true).Shape(), base, source);
 }
 
 // --- SpaceMouse -----------------------------------------------------------------------------
@@ -2375,6 +2775,12 @@ void MainWindow::buildRibbon()
                                   makePanel("Beenden", {aExitPrint})}, true);
     m_ribbon->addTab(m_printPage, "3D-Druck");
 
+    auto* aGear = act("Zahnrad", Icon::Gear, {}, [this] { cmdGenerator(0); });
+    aGear->setToolTip(QString::fromUtf8("Zahnradgenerator: Stirnrad (gerade, schräg, Pfeil), Zahnradpaar mit Achsabstand, Zahnstange"));
+    m_modelActions.push_back(aGear);
+    auto* aSpring = act("Feder", Icon::Spring, {}, [this] { cmdGenerator(2); });
+    aSpring->setToolTip(QString::fromUtf8("Federgenerator: Druckfeder (rund oder rechteckig) und Spiralfeder"));
+    m_modelActions.push_back(aSpring);
     m_modelTabPage = makeRibbonPage({makePanel("Skizze", {aSketch}),
                                      makePanel("Erstellen", {aExtrude, aRevolve, aSweep, aLoft, aRib, aEmboss}),
                                      makePanel("Ändern", {aHole, aFillet, aChamfer, aShell, aDraft, aThread, aFitAct}),
@@ -2383,6 +2789,7 @@ void MainWindow::buildRibbon()
     m_ribbon->addTab(m_modelTabPage, "3D-Modell");
     m_ribbon->addTab(makeRibbonPage({makePanel("Skizze", {aSketch}), makePanel("Erstellen", {aSheetFace, aFlange}),
                                      makePanel("Abwicklung", {aFlat})}), "Blech");
+    m_ribbon->addTab(makeRibbonPage({makePanel(QString::fromUtf8("Kraftübertragung"), {aGear}), makePanel("Federn", {aSpring})}), "Konstruktion");
     m_ribbon->addTab(makeRibbonPage({makePanel("Messen", {aMeasureTool}), makePanel("Eigenschaften", {aMeasure}), makePanel("3D-Druck", {aPrintCheck, aCalibrate})}), QString::fromUtf8("Prüfen"));
     auto* aImportRibbon = act("Importieren", Icon::OpenDoc, {}, [this] { cmdImport(); });
     aImportRibbon->setToolTip(QString::fromUtf8("STEP- oder STL-Datei als Körper einfügen"));

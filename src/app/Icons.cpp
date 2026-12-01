@@ -777,6 +777,47 @@ void paint(Icon kind, QPainter& p)
         p.drawPolygon(QPolygonF({QPointF(12, 48), QPointF(24, 30), QPointF(32, 40), QPointF(38, 34), QPointF(52, 48)}));
         break;
     }
+    case Icon::Gear: {
+        // Stirnrad mit 12 Zaehnen und Bohrung, kleines Gegenrad oben rechts
+        auto gear = [&](QPointF c, double ra, double rf, int z, double rot) {
+            QPolygonF poly;
+            for (int k = 0; k < z; ++k) {
+                const double a = rot + 2 * M_PI * k / z, w = M_PI / z;
+                for (double f : {-0.55, -0.3, 0.3, 0.55}) {
+                    const double r = std::abs(f) < 0.4 ? ra : rf;
+                    poly << QPointF(c.x() + r * std::cos(a + f * w), c.y() + r * std::sin(a + f * w));
+                }
+            }
+            p.drawPolygon(poly);
+        };
+        p.setPen(QPen(kInk, kPen));
+        p.setBrush(QColor(176, 188, 204));
+        gear(QPointF(44, 18), 13, 10, 8, 0.2);
+        p.setBrush(QColor(236, 160, 60));
+        gear(QPointF(26, 38), 22, 17.5, 12, 0);
+        p.setBrush(QColor(255, 255, 255));
+        p.drawEllipse(QPointF(26, 38), 6, 6);
+        p.drawEllipse(QPointF(44, 18), 3.5, 3.5);
+        break;
+    }
+    case Icon::Spring: {
+        // Schraubenfeder in Seitenansicht mit Endringen
+        p.setPen(QPen(QColor(110, 122, 140), 3.2, Qt::SolidLine, Qt::RoundCap));
+        for (int i = 0; i < 5; ++i) {
+            const double y = 12 + i * 8;
+            p.drawLine(QPointF(48, y), QPointF(16, y + 4)); // hintere Haelfte (dunkler)
+        }
+        p.setPen(QPen(QColor(64, 96, 140), 3.6, Qt::SolidLine, Qt::RoundCap));
+        for (int i = 0; i < 5; ++i) {
+            const double y = 16 + i * 8;
+            p.drawLine(QPointF(16, y), QPointF(48, y + 4));
+        }
+        p.setPen(QPen(kInk, kPen));
+        p.setBrush(QColor(196, 208, 224));
+        p.drawRoundedRect(QRectF(12, 6, 40, 6), 2, 2);
+        p.drawRoundedRect(QRectF(12, 54, 40, 6), 2, 2);
+        break;
+    }
     case Icon::SpaceMouse: {
         // 3D-Maus: flacher Sockel, Kappe darauf, Drehpfeil darueber
         p.setPen(QPen(kInk, kPen));

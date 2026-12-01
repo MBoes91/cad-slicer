@@ -329,6 +329,8 @@ private:
     void cmdCost();
     void cmdSpaceMouse();
     void cmdLithophane();
+    void cmdGenerator(int startTab);
+    void insertGeneratedBody(const TopoDS_Shape& shape, const std::string& base, const std::string& source);
     QString gcodeBaseName();
     void cmdSaveToSd();
     bool cmdPrinterSetup();
