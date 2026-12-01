@@ -918,6 +918,28 @@ void paint(Icon kind, QPainter& p)
         break;
     }
 
+    case Icon::Section: {
+        // Wuerfel, obere Haelfte weggeschnitten, Schnittflaeche schraffiert
+        const Iso iso{QPointF(32, 34), 1.0};
+        p.setPen(QPen(kInk, 1.2, Qt::DashLine));
+        p.setBrush(Qt::NoBrush);
+        p.drawPolygon(QPolygonF({iso(-14, -14, 8), iso(-14, -14, 26), iso(14, -14, 26), iso(14, 14, 26), iso(14, 14, 8)}));
+        drawFace(p, QPolygonF({iso(-14, 14, -14), iso(14, 14, -14), iso(14, 14, 8), iso(-14, 14, 8)}), kBody.left);
+        drawFace(p, QPolygonF({iso(14, -14, -14), iso(14, 14, -14), iso(14, 14, 8), iso(14, -14, 8)}), kBody.right);
+        const QPolygonF cut({iso(-14, -14, 8), iso(14, -14, 8), iso(14, 14, 8), iso(-14, 14, 8)});
+        p.setPen(QPen(kInk, kPen, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        p.setBrush(QColor(232, 128, 90));
+        p.drawPolygon(cut);
+        p.save();
+        QPainterPath clip;
+        clip.addPolygon(cut);
+        p.setClipPath(clip);
+        p.setPen(QPen(QColor(150, 60, 30), 1.4));
+        for (int k = -40; k < 40; k += 6) p.drawLine(QPointF(k, 60), QPointF(k + 50, 10));
+        p.restore();
+        break;
+    }
+
     // --- Ansicht / Navigation ----------------------------------------------
     case Icon::Home: {
         QPolygonF roof({{6, 32}, {32, 8}, {58, 32}, {52, 32}, {32, 14}, {12, 32}});

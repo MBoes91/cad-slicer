@@ -5,6 +5,8 @@
 #include <AIS_ViewCube.hxx>
 #include <V3d_View.hxx>
 #include <V3d_Viewer.hxx>
+#include <Graphic3d_ClipPlane.hxx>
+#include <Bnd_Box.hxx>
 
 #include <QElapsedTimer>
 #include <QWidget>
@@ -44,6 +46,13 @@ public:
     void previousView();
     bool hasPreviousView() const;
     void setPerspective(bool on);
+
+    // Schnittansicht: Ebene senkrecht zur Achse (0 = X, 1 = Y, 2 = Z) an Position pos;
+    // flip zeigt die andere Seite. Schnittflaechen werden schraffiert gefuellt.
+    void setSection(bool on, int axis = 2, double pos = 0, bool flip = false, bool capping = true);
+    bool sectionActive() const { return !m_section.IsNull() && m_section->IsOn(); }
+    // Umgebungsbox aller angezeigten Objekte (ohne ViewCube)
+    Bnd_Box sceneBounds() const;
 
     // Ziehgriffe (z. B. Pfeil der Extrusion): begin entscheidet, ob das gepickte
     // Objekt ein Griff ist; move bekommt Start- und aktuelle Position in Pixeln.
@@ -104,4 +113,5 @@ private:
     DragHandler m_drag;
     bool m_dragActive = false;
     QPointF m_dragStart;
+    Handle(Graphic3d_ClipPlane) m_section;
 };

@@ -258,6 +258,10 @@ private:
     QAction* m_styleShaded = nullptr;
     QAction* m_styleEdges = nullptr;
     QAction* m_styleWire = nullptr;
+    QAction* m_actSection = nullptr;
+    QDialog* m_sectionDlg = nullptr;
+    void showSectionDialog(bool on);
+    std::function<void()> m_sectionApply;
     // fuer die Markierungsmenues
     QAction* m_lastCommand = nullptr;
     QAction* m_actParams = nullptr;

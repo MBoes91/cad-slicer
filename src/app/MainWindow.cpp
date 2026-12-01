@@ -1544,6 +1544,10 @@ void MainWindow::buildRibbon()
     auto* aPersp = act("Perspektive", Icon::Persp, {}, [] {});
     aPersp->setCheckable(true);
     connect(aPersp, &QAction::toggled, this, [this](bool on) { m_view->setPerspective(on); });
+    auto* aSection = m_actSection = act("Schnitt-\nansicht", Icon::Section, QKeySequence("Ctrl+Shift+S"), [] {});
+    aSection->setCheckable(true);
+    aSection->setToolTip(QString::fromUtf8("Schnittansicht: Modell an einer Ebene aufschneiden, um Innenleben und Wandstärken zu sehen"));
+    connect(aSection, &QAction::toggled, this, [this](bool on) { showSectionDialog(on); });
 
     for (QAction* a : {aPan, aZoom, aOrbit, aFit, aPrev, aHome}) m_navBar->addAction(a);
     m_actSketch = aSketch; m_actExtrude = aExtrude; m_actRevolve = aRevolve; m_actHome = aHome;
@@ -1824,7 +1828,8 @@ void MainWindow::buildRibbon()
                                      makePanel("Einfügen", {aImportRibbon})}), "Verwalten");
     m_ribbon->addTab(makeRibbonPage({makePanel("Darstellung", {m_styleShaded, m_styleEdges, m_styleWire, aPersp}),
                                      makePanel("Navigieren", {aPan, aZoom, aOrbit, aFit, aPrev, aHome}),
-                                     makePanel("Ansichten", {aTop, aFront, aRight})}),
+                                     makePanel("Ansichten", {aTop, aFront, aRight}),
+                                     makePanel("Schnitt", {aSection})}),
                      "Ansicht");
     m_ribbon->addTab(makeRibbonPage({makePanel("Fertigung", {aPrintEnv})}), "Umgebungen");
 
@@ -5011,6 +5016,81 @@ bool MainWindow::ensureSplit()
         }
     }
     return m_split.ok;
+}
+
+void MainWindow::showSectionDialog(bool on)
+{
+    if (!on) {
+        if (m_sectionDlg) m_sectionDlg->hide();
+        m_view->setSection(false);
+        return;
+    }
+    if (!m_sectionDlg) {
+        auto* dlg = m_sectionDlg = new QDialog(this, Qt::Tool);
+        dlg->setWindowTitle("Schnittansicht");
+        auto* form = new QFormLayout(dlg);
+        auto* axis = new QComboBox(dlg);
+        axis->addItems({QString::fromUtf8("Seite (YZ, quer zu X)"), QString::fromUtf8("Vorne (XZ, quer zu Y)"),
+                        QString::fromUtf8("Oben (XY, quer zu Z)")});
+        axis->setCurrentIndex(1);
+        auto* slider = new QSlider(Qt::Horizontal, dlg);
+        slider->setRange(0, 1000);
+        slider->setValue(500);
+        auto* pos = new QDoubleSpinBox(dlg);
+        pos->setRange(-10000, 10000);
+        pos->setDecimals(2);
+        pos->setSuffix(" mm");
+        auto* flip = new QCheckBox(QString::fromUtf8("Andere Seite zeigen"), dlg);
+        auto* cap = new QCheckBox(QString::fromUtf8("Schnittfläche füllen"), dlg);
+        cap->setChecked(true);
+        auto* close = new QPushButton(QString::fromUtf8("Schließen"), dlg);
+        form->addRow("Ebene", axis);
+        form->addRow("Lage", slider);
+        form->addRow("Position", pos);
+        form->addRow(flip);
+        form->addRow(cap);
+        form->addRow(close);
+        auto range = [this, axis](double& lo, double& hi) {
+            Bnd_Box b = m_view->sceneBounds();
+            if (b.IsVoid()) { lo = -50; hi = 50; return; }
+            double v[6];
+            b.Get(v[0], v[1], v[2], v[3], v[4], v[5]);
+            const int a = axis->currentIndex();
+            lo = v[a];
+            hi = v[a + 3];
+            if (hi - lo < 1e-6) { lo -= 1; hi += 1; }
+        };
+        auto apply = [this, axis, pos, flip, cap] {
+            m_view->setSection(true, axis->currentIndex(), pos->value(), flip->isChecked(), cap->isChecked());
+        };
+        auto fromSlider = [range, slider, pos] {
+            double lo, hi;
+            range(lo, hi);
+            const QSignalBlocker blk(pos);
+            pos->setValue(lo + (hi - lo) * slider->value() / 1000.0);
+        };
+        connect(slider, &QSlider::valueChanged, dlg, [fromSlider, apply] { fromSlider(); apply(); });
+        connect(pos, &QDoubleSpinBox::valueChanged, dlg, [range, slider, pos, apply] {
+            double lo, hi;
+            range(lo, hi);
+            const QSignalBlocker blk(slider);
+            slider->setValue(static_cast<int>(std::lround((pos->value() - lo) / (hi - lo) * 1000)));
+            apply();
+        });
+        connect(axis, &QComboBox::currentIndexChanged, dlg, [fromSlider, apply] { fromSlider(); apply(); });
+        connect(flip, &QCheckBox::toggled, dlg, apply);
+        connect(cap, &QCheckBox::toggled, dlg, apply);
+        connect(close, &QPushButton::clicked, dlg, [this] { m_actSection->setChecked(false); });
+        connect(dlg, &QDialog::rejected, dlg, [this] { m_actSection->setChecked(false); });
+        fromSlider();
+        m_sectionApply = apply;
+        dlg->adjustSize();
+        const QPoint br = m_view->mapToGlobal(QPoint(m_view->width(), m_view->height()));
+        dlg->move(br - QPoint(dlg->width() + 60, dlg->height() + 30));
+    }
+    m_sectionDlg->show();
+    m_sectionDlg->raise();
+    if (m_sectionApply) m_sectionApply();
 }
 
 TopoDS_Shape MainWindow::printBody()

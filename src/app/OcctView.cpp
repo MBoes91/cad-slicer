@@ -2,6 +2,8 @@
 
 #include <Aspect_DisplayConnection.hxx>
 #include <Graphic3d_Camera.hxx>
+#include <Graphic3d_SequenceOfHClipPlane.hxx>
+#include <AIS_ListOfInteractive.hxx>
 #include <Graphic3d_Vec2.hxx>
 #include <AIS_MouseGesture.hxx>
 
@@ -201,6 +203,49 @@ void OcctView::setPerspective(bool on)
     m_view->Camera()->SetProjectionType(on ? Graphic3d_Camera::Projection_Perspective
                                            : Graphic3d_Camera::Projection_Orthographic);
     redraw();
+}
+
+// --- Schnittansicht ---------------------------------------------------------------
+
+void OcctView::setSection(bool on, int axis, double pos, bool flip, bool capping)
+{
+    if (m_view.IsNull()) return;
+    if (m_section.IsNull()) {
+        m_section = new Graphic3d_ClipPlane();
+        m_section->SetCappingColor(Quantity_Color(0.86, 0.36, 0.24, Quantity_TOC_RGB));
+        m_section->SetCappingHatch(Aspect_HS_DIAGONAL_45);
+        m_view->AddClipPlane(m_section);
+        // ViewCube und andere bildschirmfeste Objekte nicht abschneiden
+        if (!m_cube.IsNull()) {
+            Handle(Graphic3d_SequenceOfHClipPlane) none = new Graphic3d_SequenceOfHClipPlane();
+            none->SetOverrideGlobal(true);
+            m_cube->SetClipPlanes(none);
+        }
+    }
+    gp_Dir n = axis == 0 ? gp::DX() : axis == 1 ? gp::DY() : gp::DZ();
+    if (flip) n.Reverse(); // Standard: Teil hinter der Ebene bleibt, Schnittflaeche zeigt zum Betrachter
+    gp_Pnt o(axis == 0 ? pos : 0, axis == 1 ? pos : 0, axis == 2 ? pos : 0);
+    m_section->SetEquation(gp_Pln(o, n));
+    m_section->SetCapping(capping);
+    m_section->SetCappingHatchOn();
+    m_section->SetOn(on);
+    m_view->Invalidate();
+    redraw();
+}
+
+Bnd_Box OcctView::sceneBounds() const
+{
+    Bnd_Box box;
+    if (m_ctx.IsNull()) return box;
+    AIS_ListOfInteractive objs;
+    m_ctx->DisplayedObjects(objs);
+    for (const Handle(AIS_InteractiveObject)& o : objs) {
+        if (o == m_cube || o->TransformPersistence()) continue;
+        Bnd_Box b;
+        o->BoundingBox(b);
+        if (!b.IsVoid()) box.Add(b);
+    }
+    return box;
 }
 
 // --- Kamera-Verlauf (F5) -----------------------------------------------------------
