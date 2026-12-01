@@ -151,6 +151,8 @@ void AssemblyWindow::buildUi()
         [this] { cmdInterference(); });
     act(Icon::Bom, QString::fromUtf8("Stückliste"), QString::fromUtf8("Stückliste anzeigen und als CSV speichern"), {},
         [this] { cmdBom(); });
+    act(Icon::Drawing, "Zeichnung", QString::fromUtf8("Baugruppenzeichnung mit Positionsnummern und Stückliste (in der Explosionsansicht auseinandergezogen)"), {},
+        [this] { cmdExplodeDrawing(); });
     act(Icon::Update, "Aktualisieren", QString::fromUtf8("Bauteile neu aus ihren Dateien laden"), QKeySequence("F5"),
         [this] { cmdReload(); });
     tb->addSeparator();
@@ -1064,10 +1066,32 @@ void AssemblyWindow::setExplode(bool on)
 
 void AssemblyWindow::cmdExplodeDrawing()
 {
-    const TopoDS_Shape sh = m_asm.explodedCompound(m_explodeT);
+    const double t = m_explode ? m_explodeT : 0.0;
+    const TopoDS_Shape sh = m_asm.explodedCompound(t);
     if (sh.IsNull()) return;
     double mass = 0;
-    DrawingDialog dlg(sh, fromStd(m_asm.name) + QString::fromUtf8(" – Explosion"), QString(), mass, this);
+    // Positionen wie in der Stueckliste: gleiche Datei bzw. gleiches Normteil = eine Position
+    std::vector<DrawingItem> items;
+    std::vector<std::string> keys;
+    for (size_t i = 0; i < m_asm.components.size(); ++i) {
+        const auto& c = m_asm.components[i];
+        if (c.shape.IsNull()) continue;
+        auto it = std::find(keys.begin(), keys.end(), c.file);
+        if (it != keys.end()) { items[static_cast<size_t>(it - keys.begin())].count++; continue; }
+        keys.push_back(c.file);
+        DrawingItem item;
+        fw::StdPartSpec spec;
+        if (fw::StdPartSpec::fromText(c.file, spec)) {
+            item.name = fromStd(spec.displayName());
+            item.source = QString::fromUtf8("Normteil");
+        } else {
+            item.name = QFileInfo(fromStd(c.file)).completeBaseName();
+            item.source = QFileInfo(fromStd(c.file)).fileName();
+        }
+        item.shape = c.shape.Moved(TopLoc_Location(m_asm.explodedTrsf(i, t)));
+        items.push_back(item);
+    }
+    DrawingDialog dlg(sh, fromStd(m_asm.name) + (m_explode ? QString::fromUtf8(" – Explosion") : QString()), QString(), mass, this, items);
     dlg.exec();
 }
 

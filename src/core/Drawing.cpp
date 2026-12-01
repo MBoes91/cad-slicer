@@ -1,6 +1,16 @@
 #include "core/Drawing.h"
 
 #include <BRepAdaptor_Curve.hxx>
+#include <BRepAdaptor_Surface.hxx>
+#include <BRepAlgoAPI_Cut.hxx>
+#include <BRepBndLib.hxx>
+#include <BRepBuilderAPI_MakeFace.hxx>
+#include <BRepPrimAPI_MakeHalfSpace.hxx>
+#include <BRepTools_WireExplorer.hxx>
+#include <Bnd_Box.hxx>
+#include <TopoDS_Face.hxx>
+#include <TopoDS_Wire.hxx>
+#include <gp_Pln.hxx>
 #include <BRepLib.hxx>
 #include <BRep_Tool.hxx>
 #include <GCPnts_QuasiUniformDeflection.hxx>
@@ -149,6 +159,81 @@ ProjectedView projectView(const TopoDS_Shape& body, DrawingDir dir, bool withHid
         if (!dup) v.circles.push_back(c);
     }
     return v;
+}
+
+gp_Pnt2d projectPoint(DrawingDir dir, const gp_Pnt& p)
+{
+    const gp_Ax2 ax = viewAxes(dir);
+    const gp_Vec v(ax.Location(), p);
+    return gp_Pnt2d(v.Dot(gp_Vec(ax.XDirection())), v.Dot(gp_Vec(ax.YDirection())));
+}
+
+ProjectedView projectSection(const TopoDS_Shape& body, DrawingDir dir, const gp_Pnt& cut)
+{
+    ProjectedView v;
+    v.dir = dir;
+    if (body.IsNull()) return v;
+    const gp_Ax2 ax = viewAxes(dir);
+    const gp_Dir toViewer = ax.Direction();
+    Bnd_Box bb;
+    BRepBndLib::Add(body, bb);
+    const double size = std::sqrt(bb.SquareExtent()) + 10;
+    // Halbraum auf der Betrachterseite wegschneiden
+    const gp_Pln pln(cut, toViewer);
+    const TopoDS_Face big = BRepBuilderAPI_MakeFace(pln, -size, size, -size, size).Face();
+    const TopoDS_Shape half = BRepPrimAPI_MakeHalfSpace(big, cut.Translated(gp_Vec(toViewer) * size)).Solid();
+    BRepAlgoAPI_Cut op(body, half);
+    if (!op.IsDone()) return projectView(body, dir, false);
+    const TopoDS_Shape rest = op.Shape();
+    v = projectView(rest, dir, false);
+    v.dir = dir;
+    // Schnittflaechen: ebene Flaechen des Rests in der Schnittebene
+    for (TopExp_Explorer fx(rest, TopAbs_FACE); fx.More(); fx.Next()) {
+        const TopoDS_Face f = TopoDS::Face(fx.Current());
+        BRepAdaptor_Surface su(f);
+        if (su.GetType() != GeomAbs_Plane) continue;
+        const gp_Pln fp = su.Plane();
+        if (!fp.Axis().Direction().IsParallel(toViewer, 1e-6) || fp.Distance(cut) > 1e-4) continue;
+        for (TopExp_Explorer wx(f, TopAbs_WIRE); wx.More(); wx.Next()) {
+            std::vector<gp_Pnt2d> loop;
+            for (BRepTools_WireExplorer we(TopoDS::Wire(wx.Current()), f); we.More(); we.Next()) {
+                BRepAdaptor_Curve c(we.Current());
+                std::vector<gp_Pnt> pts;
+                if (c.GetType() == GeomAbs_Line) {
+                    pts = {c.Value(c.FirstParameter()), c.Value(c.LastParameter())};
+                } else {
+                    GCPnts_QuasiUniformDeflection d(c, 0.005);
+                    if (!d.IsDone()) continue;
+                    for (int i = 1; i <= d.NbPoints(); ++i) pts.push_back(d.Value(i));
+                }
+                if (we.Orientation() == TopAbs_REVERSED) std::reverse(pts.begin(), pts.end());
+                for (const auto& q : pts) {
+                    const gp_Pnt2d q2 = projectPoint(dir, q);
+                    if (loop.empty() || loop.back().Distance(q2) > 1e-6) loop.push_back(q2);
+                }
+            }
+            if (loop.size() >= 3) v.section.push_back(std::move(loop));
+        }
+    }
+    return v;
+}
+
+std::vector<double> edgePositions(const ProjectedView& v, bool xAxis, double minLen)
+{
+    std::vector<double> out;
+    auto add = [&](double d) {
+        for (double o : out)
+            if (std::abs(o - d) < 0.05) return;
+        out.push_back(d);
+    };
+    for (const auto& l : v.visible) {
+        if (l.size() != 2) continue;
+        const double dx = l[1].X() - l[0].X(), dy = l[1].Y() - l[0].Y();
+        if (xAxis && std::abs(dx) < 1e-4 && std::abs(dy) >= minLen) add(l[0].X() - v.xmin);
+        if (!xAxis && std::abs(dy) < 1e-4 && std::abs(dx) >= minLen) add(l[0].Y() - v.ymin);
+    }
+    std::sort(out.begin(), out.end());
+    return out;
 }
 
 double standardScale(double need, double avail)

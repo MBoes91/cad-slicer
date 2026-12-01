@@ -472,6 +472,28 @@ static void testDrawing()
     CHECK(holeRight);
     CHECK(!iso.empty() && iso.circles.empty());
     CHECK(fw::scaleText(fw::standardScale(300, 120)) == "1:5" && fw::scaleText(fw::standardScale(20, 120)) == "5:1");
+
+    // Schnitt A-A durch die Bohrungsmitte (x = 10), Blick von links: geschnitten wird 20 x 10 minus Bohrung 8 x 10
+    const fw::ProjectedView sec = fw::projectSection(b, fw::DrawingDir::Left, gp_Pnt(10, 0, 0));
+    double area = 0;
+    for (const auto& loop : sec.section) {
+        double a2 = 0;
+        for (size_t i = 0; i < loop.size(); ++i) {
+            const auto& p0 = loop[i];
+            const auto& p1 = loop[(i + 1) % loop.size()];
+            a2 += p0.X() * p1.Y() - p1.X() * p0.Y();
+        }
+        area += std::abs(a2) / 2;
+    }
+    std::printf("Schnitt A-A: %zu Flaechen, %.2f mm2 (erwartet 120)\n", sec.section.size(), area);
+    CHECK(sec.section.size() == 2 && std::abs(area - 120) < 0.01);
+    CHECK(std::abs(sec.width() - 20) < 1e-3 && std::abs(sec.height() - 15) < 1e-3 && sec.hidden.empty());
+    // Projektion eines Punktes passt zu den Ansichtskoordinaten
+    const gp_Pnt2d corner = fw::projectPoint(fw::DrawingDir::Front, gp_Pnt(40, 0, 10));
+    CHECK(std::abs(corner.X() - front.xmax) < 1e-6);
+    // Kanten-Lagen fuer Kettenmasse: in der Vorderansicht x = 0, 27, 33, 40 (Zapfen) sichtbar
+    const auto xs = fw::edgePositions(front, true);
+    CHECK(xs.size() == 4 && std::abs(xs[1] - 27) < 1e-3 && std::abs(xs[2] - 33) < 1e-3);
 }
 
 static void testAssembly()
