@@ -92,6 +92,8 @@
 #include <BRepExtrema_DistShapeShape.hxx>
 #include <BRepBuilderAPI_MakeVertex.hxx>
 #include <QSlider>
+#include <QScrollArea>
+#include <QScrollBar>
 #include <QStatusBar>
 #include <QTabWidget>
 #include <QTabBar>
@@ -119,9 +121,9 @@ QWidget* makePanel(const QString& title, const QList<QAction*>& actions)
         b->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
         b->setIconSize(QSize(32, 32));
         b->setAutoRaise(true);
-        b->setMinimumWidth(64);
-        if (a->menu()) { b->setPopupMode(QToolButton::MenuButtonPopup); b->setMinimumWidth(80); } // Erstellungsarten wie in Inventor
-        if (a->text().contains("fertig")) b->setMinimumWidth(b->sizeHint().width()); // nie abkuerzen
+        if (a->menu()) b->setPopupMode(QToolButton::MenuButtonPopup); // Erstellungsarten wie in Inventor
+        // Breite nach Inhalt (mit Pfeil), nie schmaler: sonst schieben sich Knoepfe uebereinander
+        b->setMinimumWidth(std::max(52, b->sizeHint().width()));
         row->addWidget(b);
     }
     v->addLayout(row);
@@ -147,7 +149,8 @@ QWidget* makeSmallPanel(const QString& title, const QList<QAction*>& actions, in
         auto* b = new QToolButton;
         b->setDefaultAction(a);
         b->setToolButtonStyle(withText ? Qt::ToolButtonTextBesideIcon : Qt::ToolButtonIconOnly);
-        b->setIconSize(QSize(20, 20));
+        b->setIconSize(QSize(18, 18));
+        b->setFixedHeight(23); // drei Zeilen plus Gruppenname passen in die Leiste
         if (withText) {
             b->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
             a->setText(QString(a->text()).replace("-\n", "").replace("\n", " "));
@@ -166,23 +169,46 @@ QWidget* makeSmallPanel(const QString& title, const QList<QAction*>& actions, in
     return panel;
 }
 
-QWidget* makeRibbonPage(const QList<QWidget*>& panels)
+// pinLast: die letzte Gruppe (z. B. "Beenden") bleibt immer sichtbar, auch wenn der Rest scrollt
+QWidget* makeRibbonPage(const QList<QWidget*>& panels, bool pinLast = false)
 {
+    auto sep = [] {
+        auto* f = new QFrame;
+        f->setFrameShape(QFrame::VLine);
+        f->setStyleSheet("color: #d0d5dc;");
+        return f;
+    };
     auto* page = new QWidget;
     auto* h = new QHBoxLayout(page);
     h->setContentsMargins(2, 2, 2, 2);
     h->setSpacing(6);
-    for (int i = 0; i < panels.size(); ++i) {
-        if (i > 0) {
-            auto* sep = new QFrame;
-            sep->setFrameShape(QFrame::VLine);
-            sep->setStyleSheet("color: #d0d5dc;");
-            h->addWidget(sep);
-        }
+    const int n = static_cast<int>(panels.size()) - (pinLast ? 1 : 0);
+    for (int i = 0; i < n; ++i) {
+        if (i > 0) h->addWidget(sep());
         h->addWidget(panels[i]);
     }
     h->addStretch();
-    return page;
+    // Ist das Fenster schmaler als die Leiste (kleiner Bildschirm, Windows-Skalierung 125 %),
+    // wird gescrollt statt die Knoepfe uebereinander zu quetschen.
+    auto* scroll = new QScrollArea;
+    scroll->setWidget(page);
+    scroll->setWidgetResizable(true);
+    scroll->setFrameShape(QFrame::NoFrame);
+    scroll->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+    scroll->setStyleSheet("QScrollArea, QScrollArea > QWidget > QWidget { background: transparent; }"
+                          "QScrollBar:horizontal { height: 7px; background: transparent; }"
+                          "QScrollBar::handle:horizontal { background: #b8c0cc; border-radius: 3px; min-width: 40px; }"
+                          "QScrollBar::add-line, QScrollBar::sub-line { width: 0; }");
+    if (!pinLast) return scroll;
+    auto* outer = new QWidget;
+    auto* oh = new QHBoxLayout(outer);
+    oh->setContentsMargins(0, 0, 2, 0);
+    oh->setSpacing(6);
+    oh->addWidget(scroll, 1);
+    oh->addWidget(sep());
+    oh->addWidget(panels.last(), 0, Qt::AlignTop);
+    return outer;
 }
 
 } // namespace
@@ -1729,7 +1755,7 @@ void MainWindow::buildRibbon()
                                    makePanel("Bemaßung", {sDim}),
                                    makeSmallPanel("Abhängig machen", {cCoin, cH, cV, cPar, cPerp, cTan, cEq, cFix, cMid}),
                                    makeSmallPanel("Format", {sConstr, sShow}, 3, true),
-                                   makePanel("Beenden", {sFinish, sCancel})});
+                                   makePanel("Beenden", {sFinish, sCancel})}, true);
     m_ribbon->addTab(m_sketchPage, "Skizze");
 
     m_profileLabel = new QLabel;
@@ -1779,7 +1805,7 @@ void MainWindow::buildRibbon()
     m_printPage = makeRibbonPage({printerPanel, splitPanel, makePanel("Ausrichten", {aPlace, aLayFlat}),
                                   makePanel("Modifikatoren", {aZone, aEnforce, aBlock}),
                                   makePanel("Ergebnis", {m_previewAction, aSave}), layerPanel,
-                                  makePanel("Beenden", {aExitPrint})});
+                                  makePanel("Beenden", {aExitPrint})}, true);
     m_ribbon->addTab(m_printPage, "3D-Druck");
 
     m_modelTabPage = makeRibbonPage({makePanel("Skizze", {aSketch}),
@@ -1805,6 +1831,19 @@ void MainWindow::buildRibbon()
     setPageShown(m_printPage, false);
     m_ribbon->setCurrentWidget(m_modelTabPage);
     m_ribbon->setFixedHeight(118);
+    // Wird ein Register gescrollt (Fenster zu schmal), Platz fuer die Bildlaufleiste schaffen,
+    // damit die Gruppennamen nicht verdeckt werden
+    auto fitRibbonHeight = [this] {
+        QWidget* cur = m_ribbon->currentWidget();
+        auto* sa = qobject_cast<QScrollArea*>(cur);
+        if (!sa && cur) sa = cur->findChild<QScrollArea*>();
+        const bool bar = sa && sa->horizontalScrollBar()->maximum() > 0;
+        m_ribbon->setFixedHeight(bar ? 130 : 118);
+    };
+    connect(m_ribbon, &QTabWidget::currentChanged, this, fitRibbonHeight);
+    for (int i = 0; i < m_ribbon->count(); ++i)
+        if (auto* sa = m_ribbon->widget(i)->findChild<QScrollArea*>(); sa || (sa = qobject_cast<QScrollArea*>(m_ribbon->widget(i))))
+            connect(sa->horizontalScrollBar(), &QScrollBar::rangeChanged, this, fitRibbonHeight);
     m_ribbon->setStyleSheet("QTabWidget::pane { background: #f4f6f9; border-bottom: 1px solid #c8cdd5; }");
 }
 
