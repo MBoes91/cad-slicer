@@ -113,6 +113,12 @@
 #include <QTabBar>
 #include <QListWidget>
 #include <QDateTime>
+#include <QLockFile>
+#include <QStandardPaths>
+#include <QDesktopServices>
+#include <QUrl>
+#include <QCoreApplication>
+#include "core/Recovery.h"
 #include <QToolBar>
 #include <QToolButton>
 #include <QTreeWidget>
@@ -378,6 +384,9 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent)
     } else {
         showHome();
     }
+
+    setupAutoSave();
+    QTimer::singleShot(400, this, [this] { checkRecovery(false); });
 }
 
 QWidget* MainWindow::buildHomePage()
@@ -2435,6 +2444,7 @@ void MainWindow::buildFileMenu()
     menu->addSeparator();
     auto* aSave = add(makeIcon(Icon::Disk), "Speichern", QKeySequence::Save, [this] { cmdSave(); });
     auto* aSaveAs = add(QIcon(), "Speichern unter …", QKeySequence("Ctrl+Shift+S"), [this] { cmdSaveAs(); });
+    add(QIcon(), "Automatisch sichern …", {}, [this] { cmdAutoSaveSettings(); });
     menu->addSeparator();
     auto* exportMenu = menu->addMenu(makeIcon(Icon::Export), "Exportieren");
     QAction* aStl = exportMenu->addAction("STL-Datei …", this, [this] { cmdExportStl(); });
@@ -5577,6 +5587,7 @@ bool MainWindow::maybeSave()
         QMessageBox::Save | QMessageBox::Discard | QMessageBox::Cancel, QMessageBox::Save);
     if (answer == QMessageBox::Cancel) return false;
     if (answer == QMessageBox::Save) return cmdSave();
+    clearAutoSave(); // Aenderungen bewusst verworfen
     return true;
 }
 
@@ -5903,6 +5914,7 @@ bool MainWindow::writeFile(const QString& path)
     }
     f.write(QByteArray::fromStdString(m_doc.toText(true)));
     m_modified = false;
+    clearAutoSave();
     updateTitle();
     for (QObject* o : children())
         if (auto* w = dynamic_cast<AssemblyWindow*>(o)) w->reloadParts();
@@ -5942,8 +5954,193 @@ void MainWindow::closeEvent(QCloseEvent* e)
         m_cancelSlice = true;
         m_sliceWatcher->waitForFinished();
     }
-    if (maybeSave()) e->accept();
-    else e->ignore();
+    if (maybeSave()) {
+        clearAutoSave();
+        if (m_sessionLock) m_sessionLock->unlock();
+        e->accept();
+    } else {
+        e->ignore();
+    }
+}
+
+// --- Automatisch sichern + Wiederherstellen -------------------------------------------
+
+QString MainWindow::recoveryDir() const
+{
+    return QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation) + "/Wiederherstellung";
+}
+
+void MainWindow::setupAutoSave()
+{
+    QDir().mkpath(recoveryDir());
+    m_sessionId = QDateTime::currentDateTime().toString("yyyyMMdd-HHmmss") + "-"
+        + QString::number(QCoreApplication::applicationPid());
+    // Die Sperrdatei zeigt anderen laufenden FormWerk-Fenstern, dass diese Sicherung lebt
+    m_sessionLock = new QLockFile(recoveryDir() + "/" + m_sessionId + ".lock");
+    m_sessionLock->setStaleLockTime(0);
+    m_sessionLock->tryLock(0);
+    m_autoSaveTimer = new QTimer(this);
+    connect(m_autoSaveTimer, &QTimer::timeout, this, [this] { autoSaveNow(); });
+    const int minutes = QSettings().value("sichern/minuten", 5).toInt();
+    if (minutes > 0) m_autoSaveTimer->start(minutes * 60 * 1000);
+    if (qEnvironmentVariableIsSet("FORMWERK_AUTOSAVE_TEST")) m_autoSaveTimer->start(3000);
+}
+
+void MainWindow::autoSaveNow()
+{
+    if (!m_docOpen || !m_modified) {
+        clearAutoSave();
+        return;
+    }
+    const bool ok = fw::writeRecovery(recoveryDir().toStdString(), m_sessionId.toStdString(), m_doc.toText(true),
+        m_filePath.toStdString(), m_doc.name(), QDateTime::currentSecsSinceEpoch());
+    if (ok) {
+        m_hasAutoSave = true;
+        statusBar()->showMessage(QString::fromUtf8("Automatisch gesichert um %1")
+            .arg(QTime::currentTime().toString("HH:mm")), 4000);
+    }
+}
+
+void MainWindow::clearAutoSave()
+{
+    if (!m_hasAutoSave || m_sessionId.isEmpty()) return;
+    fw::removeRecovery(recoveryDir().toStdString(), m_sessionId.toStdString());
+    m_hasAutoSave = false;
+}
+
+void MainWindow::checkRecovery(bool explicitRequest)
+{
+    const QString dir = recoveryDir();
+    std::vector<fw::RecoveryEntry> entries;
+    for (const auto& e : fw::listRecovery(dir.toStdString())) {
+        const QString id = QString::fromStdString(e.id);
+        if (id == m_sessionId) continue;
+        // Gehoert die Sicherung einem noch laufenden FormWerk, bleibt sie unangetastet
+        QLockFile other(dir + "/" + id + ".lock");
+        other.setStaleLockTime(0); // nur tote Prozesse gelten als verwaist
+        if (!other.tryLock(0)) continue;
+        other.unlock();
+        entries.push_back(e);
+    }
+    if (entries.empty()) {
+        if (explicitRequest)
+            QMessageBox::information(this, "Wiederherstellen", "Es sind keine automatischen Sicherungen vorhanden.");
+        return;
+    }
+
+    QDialog dlg(this);
+    dlg.setWindowTitle(QString::fromUtf8("Dokumente wiederherstellen"));
+    dlg.resize(560, 320);
+    auto* lay = new QVBoxLayout(&dlg);
+    auto* info = new QLabel(QString::fromUtf8(
+        "FormWerk wurde nicht ordnungsgemäß beendet. Für folgende Bauteile gibt es automatische "
+        "Sicherungen mit nicht gespeicherten Änderungen:"));
+    info->setWordWrap(true);
+    lay->addWidget(info);
+    auto* list = new QListWidget;
+    list->setIconSize(QSize(32, 32));
+    for (const auto& e : entries) {
+        const QString when = QDateTime::fromSecsSinceEpoch(e.time).toString("dd.MM.yyyy HH:mm");
+        const QString where = e.originalPath.empty() ? QString::fromUtf8("noch nie gespeichert")
+                                                     : QString::fromStdString(e.originalPath);
+        auto* it = new QListWidgetItem(makeIcon(Icon::Disk),
+            QString("%1   (%2)\n%3").arg(QString::fromStdString(e.name), when, where));
+        list->addItem(it);
+    }
+    list->setCurrentRow(0);
+    lay->addWidget(list, 1);
+    auto* box = new QDialogButtonBox;
+    auto* bRestore = box->addButton("Wiederherstellen", QDialogButtonBox::AcceptRole);
+    auto* bDiscard = box->addButton("Verwerfen", QDialogButtonBox::DestructiveRole);
+    box->addButton(QString::fromUtf8("Später"), QDialogButtonBox::RejectRole);
+    lay->addWidget(box);
+    int action = 0; // 0 spaeter, 1 wiederherstellen, 2 verwerfen
+    connect(bRestore, &QPushButton::clicked, &dlg, [&] { action = 1; dlg.accept(); });
+    connect(bDiscard, &QPushButton::clicked, &dlg, [&] {
+        if (QMessageBox::question(&dlg, "Verwerfen",
+                QString::fromUtf8("Die gewählte Sicherung endgültig löschen?")) != QMessageBox::Yes)
+            return;
+        action = 2;
+        dlg.accept();
+    });
+    connect(box, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+    connect(list, &QListWidget::itemDoubleClicked, &dlg, [&] { action = 1; dlg.accept(); });
+    dlg.exec();
+    const int row = list->currentRow();
+    if (action == 0 || row < 0 || row >= static_cast<int>(entries.size())) return;
+    const fw::RecoveryEntry e = entries[static_cast<size_t>(row)];
+    if (action == 2) {
+        fw::removeRecovery(dir.toStdString(), e.id);
+        QFile::remove(dir + "/" + QString::fromStdString(e.id) + ".lock");
+        if (entries.size() > 1) QTimer::singleShot(0, this, [this] { checkRecovery(false); });
+        return;
+    }
+    if (!maybeSave()) return;
+    fw::PartDocument tmp;
+    std::string err;
+    if (!tmp.fromText(fw::readRecoveryText(e), &err)) {
+        QMessageBox::warning(this, "Wiederherstellen",
+            QString::fromUtf8("Die Sicherung konnte nicht gelesen werden.\n%1").arg(QString::fromStdString(err)));
+        return;
+    }
+    endFeatureEdit(false);
+    if (m_editSketch) finishSketch(false);
+    exitPrintEnvironment();
+    m_doc.fromText(tmp.toText());
+    const QString orig = QString::fromStdString(e.originalPath);
+    m_filePath = (!orig.isEmpty() && QFileInfo(orig).absoluteDir().exists()) ? orig : QString();
+    m_slice = fw::SliceResult{};
+    resetHistory();
+    m_docOpen = true;
+    showModel();
+    QTimer::singleShot(0, this, [this] { rebuild(true); m_modified = true; updateTitle(); autoSaveNow(); });
+    // Die Sicherung gehoert ab jetzt zu dieser Sitzung
+    fw::removeRecovery(dir.toStdString(), e.id);
+    QFile::remove(dir + "/" + QString::fromStdString(e.id) + ".lock");
+    statusBar()->showMessage(QString::fromUtf8("Wiederhergestellt: %1 – bitte speichern").arg(QString::fromStdString(e.name)), 8000);
+}
+
+void MainWindow::cmdAutoSaveSettings()
+{
+    QDialog dlg(this);
+    dlg.setWindowTitle("Automatisch sichern");
+    auto* lay = new QVBoxLayout(&dlg);
+    auto* form = new QFormLayout;
+    auto* minutes = new QSpinBox;
+    minutes->setRange(0, 60);
+    minutes->setSuffix(" min");
+    minutes->setSpecialValueText("aus");
+    minutes->setValue(QSettings().value("sichern/minuten", 5).toInt());
+    form->addRow("Sichern alle", minutes);
+    lay->addLayout(form);
+    auto* hint = new QLabel(QString::fromUtf8(
+        "Nicht gespeicherte Änderungen werden regelmäßig in einen Wiederherstellungsordner "
+        "gesichert. Stürzt FormWerk ab oder fällt der Strom aus, bietet FormWerk beim nächsten "
+        "Start an, sie wiederherzustellen. Ihre eigentliche Datei wird dabei nie überschrieben."));
+    hint->setWordWrap(true);
+    hint->setStyleSheet("color: #555;");
+    lay->addWidget(hint);
+    auto* row = new QHBoxLayout;
+    auto* bFolder = new QPushButton("Ordner öffnen");
+    auto* bNow = new QPushButton("Jetzt wiederherstellen …");
+    row->addWidget(bFolder);
+    row->addWidget(bNow);
+    row->addStretch();
+    lay->addLayout(row);
+    connect(bFolder, &QPushButton::clicked, &dlg, [this] {
+        QDesktopServices::openUrl(QUrl::fromLocalFile(recoveryDir()));
+    });
+    connect(bNow, &QPushButton::clicked, &dlg, [this, &dlg] { dlg.accept(); checkRecovery(true); });
+    auto* box = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+    connect(box, &QDialogButtonBox::accepted, &dlg, [this, &dlg, minutes] {
+        QSettings().setValue("sichern/minuten", minutes->value());
+        if (minutes->value() > 0) m_autoSaveTimer->start(minutes->value() * 60 * 1000);
+        else m_autoSaveTimer->stop();
+        dlg.accept();
+    });
+    connect(box, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+    lay->addWidget(box);
+    dlg.exec();
 }
 
 // --- Druck-Modifikatoren ------------------------------------------------------------

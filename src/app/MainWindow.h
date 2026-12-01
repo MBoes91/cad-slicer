@@ -185,6 +185,13 @@ private:
     bool cmdSaveAs();
     bool writeFile(const QString& path);
     bool maybeSave();
+    // Automatisch sichern + Wiederherstellen
+    QString recoveryDir() const;
+    void setupAutoSave();
+    void autoSaveNow();
+    void clearAutoSave();
+    void checkRecovery(bool explicitRequest);
+    void cmdAutoSaveSettings();
     void addRecent(const QString& path);
     void updateRecentMenu();
     void updateTitle();
@@ -377,4 +384,8 @@ private:
     QProgressBar* m_progressBar = nullptr;
     QPushButton* m_cancelButton = nullptr;
     QTimer* m_progressTimer = nullptr;
+    QTimer* m_autoSaveTimer = nullptr;
+    QString m_sessionId;
+    class QLockFile* m_sessionLock = nullptr;
+    bool m_hasAutoSave = false;
 };

@@ -53,6 +53,7 @@ add_library(formwerk_core STATIC
   src/core/ThreeMF.cpp
   src/core/SpaceMouseHid.cpp
   src/core/Lithophane.cpp
+  src/core/Recovery.cpp
   src/core/SheetMetal.cpp
   src/core/Thread.cpp
   src/core/WorkFeatures.cpp

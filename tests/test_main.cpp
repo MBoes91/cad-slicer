@@ -35,6 +35,8 @@
 #include "core/ThreeMF.h"
 #include "core/SpaceMouseHid.h"
 #include "core/Lithophane.h"
+#include "core/Recovery.h"
+#include <filesystem>
 #include <BRepBuilderAPI_Transform.hxx>
 
 #include <BRepGProp.hxx>
@@ -786,6 +788,38 @@ static void testStandardParts()
         std::printf("Muttertasche: %.2f mm3 entfernt (erwartet %.2f)\n", v0 - volume(doc.body()), expect);
         CHECK(std::abs(v0 - volume(doc.body()) - expect) < 0.5);
     }
+}
+
+static void testRecovery()
+{
+    const std::string dir = (std::filesystem::temp_directory_path() / "fw_recovery_test").u8string();
+    std::error_code ec;
+    std::filesystem::remove_all(std::filesystem::u8path(dir), ec);
+    CHECK(fw::listRecovery(dir).empty());
+    fw::PartDocument doc;
+    doc.clear("Halter");
+    const std::string text = doc.toText(true);
+    CHECK(fw::writeRecovery(dir, "a1", text, "C:\\Teile\\Halter \u00e4.fwpart", "Halter", 1000));
+    CHECK(fw::writeRecovery(dir, "b2", "x", "", "Neu\nZeile", 2000));
+    auto list = fw::listRecovery(dir);
+    CHECK(list.size() == 2);
+    if (list.size() == 2) {
+        CHECK(list[0].id == "b2" && list[0].name == "Neu\nZeile" && list[0].originalPath.empty());
+        CHECK(list[1].id == "a1" && list[1].time == 1000);
+        CHECK(list[1].originalPath == "C:\\Teile\\Halter \u00e4.fwpart");
+        CHECK(fw::readRecoveryText(list[1]) == text);
+        fw::PartDocument back;
+        CHECK(back.fromText(fw::readRecoveryText(list[1])));
+    }
+    // Ueberschreiben derselben Sitzung
+    CHECK(fw::writeRecovery(dir, "a1", "neu", "", "Halter", 3000));
+    list = fw::listRecovery(dir);
+    CHECK(list.size() == 2 && list[0].id == "a1" && fw::readRecoveryText(list[0]) == "neu");
+    fw::removeRecovery(dir, "a1");
+    fw::removeRecovery(dir, "b2");
+    CHECK(fw::listRecovery(dir).empty());
+    std::filesystem::remove_all(std::filesystem::u8path(dir), ec);
+    std::printf("Wiederherstellung: Sichern, Auflisten, Entfernen ok\n");
 }
 
 static void testLithophane()
@@ -2852,6 +2886,7 @@ int main()
     testSpaceMouse();
     testVaseMode();
     testLithophane();
+    testRecovery();
     testAutoOrient();
     testPlacement();
     testSplit();
