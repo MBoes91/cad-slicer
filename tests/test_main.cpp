@@ -37,6 +37,7 @@
 #include "core/Lithophane.h"
 #include "core/Recovery.h"
 #include "core/Gears.h"
+#include "core/BoltConnection.h"
 #include <BRepMesh_IncrementalMesh.hxx>
 #include <BRepAlgoAPI_Common.hxx>
 #include <filesystem>
@@ -896,6 +897,75 @@ static void testGears()
     bool threw = false;
     try { g.teeth = 3; fw::makeGear(g); } catch (const std::exception&) { threw = true; }
     CHECK(threw);
+}
+
+static void testBoltConnection()
+{
+    // Platte 12 mm, M3 Zylinderschraube versenkt + Muttertasche
+    fw::BoltJoint j;
+    fw::BoltPlan p = fw::planBolt(j, 12, 4);
+    std::printf("Schraubverbindung: %s\n", p.note.c_str());
+    CHECK(p.ok && p.through && p.holeKind == 1 && p.exitPocket);
+    CHECK(std::abs(p.diameter - 3.4) < 1e-9 && std::abs(p.cbDepth - 3.4) < 1e-9);
+    CHECK(p.screwLength == 10 && p.bom.size() == 2 && p.bom[0] == "4 x ISO 4762 M3x10" && p.bom[1] == "4 x ISO 4032 M3");
+    // Mutter aussen mit Scheibe
+    j.mate = fw::BoltJoint::Mate::NutOutside;
+    j.sinkHead = false;
+    p = fw::planBolt(j, 10, 2);
+    CHECK(p.ok && !p.exitPocket && p.screwLength == 16 && p.bom.size() == 3);
+    // Senkschraube
+    j.head = fw::BoltJoint::Head::Countersunk;
+    j.mate = fw::BoltJoint::Mate::NutPocket;
+    p = fw::planBolt(j, 15, 1);
+    CHECK(p.ok && p.holeKind == 2 && p.csDiameter > 6.7 && p.screwLength == 16);
+    // zu duenn
+    j.head = fw::BoltJoint::Head::Socket;
+    j.sinkHead = true;
+    CHECK(!fw::planBolt(j, 5, 1).ok);
+    // Einschmelzmutter und Kunststoff
+    j.mate = fw::BoltJoint::Mate::HeatInsert;
+    p = fw::planBolt(j, 20, 3);
+    CHECK(p.ok && !p.through && std::abs(p.diameter - 4.0) < 1e-9 && p.bom.size() == 1 && p.bom[0] == "3 x Einschmelzmutter M3");
+    j.mate = fw::BoltJoint::Mate::Plastic;
+    p = fw::planBolt(j, 20, 1);
+    CHECK(p.ok && std::abs(p.diameter - 2.6) < 1e-9 && p.bom.empty());
+
+    // Bohrung mit Muttertasche an der Austrittsseite im echten Koerper
+    fw::PartDocument doc;
+    doc.clear("Platte");
+    auto base = std::make_shared<fw::Sketch>("Skizze1", fw::SketchPlane::XY);
+    base->addRectangle(0, 0, 30, 20);
+    doc.addFeature(base);
+    doc.addFeature(std::make_shared<fw::ExtrudeFeature>("Extrusion1", base, 12.0));
+    CHECK(doc.recompute());
+    const double v0 = volume(doc.body());
+    CHECK(std::abs(fw::materialThickness(doc.body(), gp_Pnt(15, 10, 12), gp::DZ().Reversed()) - 12) < 1e-6);
+    auto pts = std::make_shared<fw::Sketch>("Skizze2", fw::SketchPlane::XY, 12.0);
+    pts->geometry().points[static_cast<size_t>(pts->geometry().addPoint(15, 10))].center = true;
+    doc.addFeature(pts);
+    auto h = std::make_shared<fw::HoleFeature>("Bohrung1", pts);
+    j = fw::BoltJoint{};
+    p = fw::planBolt(j, 12, 1);
+    h->kind = static_cast<fw::HoleFeature::Kind>(p.holeKind);
+    h->diameter = p.diameter;
+    h->throughAll = true;
+    h->cbDiameter = p.cbDiameter;
+    h->cbDepth = p.cbDepth;
+    h->exitPocket = true;
+    h->exitWidth = p.exitWidth;
+    h->exitDepth = p.exitDepth;
+    doc.addFeature(h);
+    CHECK(doc.recompute());
+    const double removed = v0 - volume(doc.body());
+    const double hexA = 3 * std::sqrt(3.0) / 2 * std::pow(p.exitWidth / std::sqrt(3.0), 2);
+    const double expect = M_PI * 1.7 * 1.7 * (12 - p.cbDepth - p.exitDepth) + M_PI * 3.25 * 3.25 * p.cbDepth + hexA * p.exitDepth;
+    std::printf("Schraubverbindung im Teil: %.2f mm3 entfernt (erwartet %.2f)\n", removed, expect);
+    CHECK(std::abs(removed - expect) < 0.5);
+    // Speichern und Laden behaelt die Muttertasche
+    fw::PartDocument back;
+    CHECK(back.fromText(doc.toText()));
+    CHECK(back.recompute());
+    CHECK(std::abs(volume(back.body()) - volume(doc.body())) < 1e-3);
 }
 
 static void testLithophane()
@@ -2964,6 +3034,7 @@ int main()
     testLithophane();
     testRecovery();
     testGears();
+    testBoltConnection();
     testAutoOrient();
     testPlacement();
     testSplit();

@@ -267,6 +267,7 @@ void writeModifyFeature(std::ostream& o, const FeaturePtr& f, bool embedImports)
           << ";cbd=" << h->cbDiameter << ";cbdepth=" << h->cbDepth << ";csd=" << h->csDiameter
           << ";csangle=" << h->csAngle << ";tip=" << h->tipAngle;
         if (h->fit != FitKind::None) o << ";fit=" << static_cast<int>(h->fit) << ";fitc=" << h->fitClearance;
+        if (h->exitPocket) o << ";xp=1;xpw=" << h->exitWidth << ";xpd=" << h->exitDepth;
     } else if (auto fl = std::dynamic_pointer_cast<FlangeFeature>(f)) {
         o << "flange = " << safeName(f->name()) << ";size=" << fl->size << ";edges=" << pointList(fl->edges)
           << ";a=" << fl->angle << ";r=" << fl->radius << ";k=" << fl->kFactor << ";flip=" << (fl->flip ? 1 : 0);
@@ -712,6 +713,9 @@ bool PartDocument::fromText(const std::string& text, std::string* error)
                     h->tipAngle = get("tip", h->tipAngle);
                     h->fit = static_cast<FitKind>(std::clamp(static_cast<int>(get("fit", 0)), 0, 4));
                     h->fitClearance = get("fitc", 0);
+                    h->exitPocket = flag("xp");
+                    h->exitWidth = get("xpw", h->exitWidth);
+                    h->exitDepth = get("xpd", h->exitDepth);
                     f = h;
                 } else if (key == "fillet" || key == "chamfer" || key == "flange") {
                     std::shared_ptr<EdgeFeature> e;

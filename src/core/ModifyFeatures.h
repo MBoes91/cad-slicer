@@ -42,11 +42,19 @@ public:
     FitKind fit = FitKind::None;                // Passung: Bohrung um das Spiel groesser
     double fitClearance = 0;                    // Spiel im Durchmesser
     double drillDiameter() const { return diameter + (fit == FitKind::None ? 0.0 : fitClearance); }
+    // Muttertasche an der Austrittsseite (Schraubverbindung): Sechskant ab der Stelle, an der
+    // die Bohrung den Koerper verlaesst, um exitDepth zurueck. Nur bei "Durch alle".
+    bool exitPocket = false;
+    double exitWidth = 5.8, exitDepth = 2.7;
 
 private:
     SketchPtr m_sketch;
     ParamRef m_refs[7];
 };
+
+// Materialstaerke entlang eines Strahls: Abstand von p bis zum letzten Austritt aus dem
+// Koerper in Richtung d (0, wenn der Strahl den Koerper nicht trifft).
+double materialThickness(const TopoDS_Shape& body, const gp_Pnt& p, const gp_Dir& d);
 
 // Rundung bzw. Fase an Kanten. Kanten werden ueber ihren Mittelpunkt gespeichert
 // und nach jeder Aenderung als naechstgelegene Kante wiedergefunden.

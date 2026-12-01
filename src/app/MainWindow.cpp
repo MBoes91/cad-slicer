@@ -16,6 +16,7 @@
 #include "core/ThreeMF.h"
 #include "core/Lithophane.h"
 #include "core/Gears.h"
+#include "core/BoltConnection.h"
 #include "slicer/Settings.h"
 #include "core/PrintPlacement.h"
 #include "core/Thread.h"
@@ -1364,6 +1365,173 @@ void MainWindow::cmdGenerator(int startTab)
     }
     for (const auto& [shape, source] : bodies)
         insertGeneratedBody(place.Form() == gp_Identity ? shape : BRepBuilderAPI_Transform(shape, place, true).Shape(), base, source);
+}
+
+// --- Schraubverbindungs-Assistent ---------------------------------------------------------------
+
+void MainWindow::cmdBoltConnection()
+{
+    if (m_editFeature || m_pickingPlane || m_editSketch) return;
+    if (m_doc.body().IsNull()) {
+        QMessageBox::information(this, "Schraubverbindung", QString::fromUtf8("Schraubverbindungen brauchen einen vorhandenen Körper."));
+        return;
+    }
+    std::vector<fw::SketchPtr> cands;
+    for (const auto& s : sketches())
+        if (!fw::HoleFeature("", s).centers().empty()) cands.push_back(s);
+    if (cands.empty()) {
+        QMessageBox::information(this, "Schraubverbindung",
+            QString::fromUtf8("Bitte zuerst eine Skizze mit Mittelpunkten auf der Fläche erstellen, auf der die Schraubenköpfe sitzen\n"
+                              "(Skizze ▸ Punkt)."));
+        return;
+    }
+    QSettings st;
+    st.beginGroup("schraubverbindung");
+    QDialog dlg(this);
+    dlg.setWindowTitle("Schraubverbindung");
+    auto* lay = new QHBoxLayout(&dlg);
+    auto* left = new QVBoxLayout;
+    lay->addLayout(left, 1);
+    auto* fPlace = new QGroupBox("Platzierung");
+    auto* place = new QFormLayout(fPlace);
+    auto* sketchBox = new QComboBox;
+    int pre = static_cast<int>(cands.size()) - 1;
+    for (size_t i = 0; i < cands.size(); ++i) {
+        sketchBox->addItem(makeIcon(Icon::Sketch), QString::fromStdString(cands[i]->name()));
+        if (!m_doc.isUsed(cands[i])) pre = static_cast<int>(i); // letzte unverbrauchte Skizze
+    }
+    sketchBox->setCurrentIndex(pre);
+    place->addRow("Skizze", sketchBox);
+    auto* flip = new QCheckBox("Richtung umkehren");
+    place->addRow("", flip);
+    left->addWidget(fPlace);
+
+    auto* fScrew = new QGroupBox("Verbindung");
+    auto* form = new QFormLayout(fScrew);
+    auto* sizeBox = new QComboBox;
+    for (const auto& m : fw::metricSizes()) sizeBox->addItem(QString::fromUtf8(m.name));
+    sizeBox->setCurrentText(st.value("groesse", "M3").toString());
+    form->addRow("Gewinde", sizeBox);
+    auto* headBox = new QComboBox;
+    headBox->addItem(makeIcon(Icon::Library), "Zylinderschraube ISO 4762");
+    headBox->addItem(makeIcon(Icon::Library), "Senkschraube ISO 10642");
+    headBox->addItem(makeIcon(Icon::Library), "Sechskantschraube ISO 4017");
+    headBox->setCurrentIndex(st.value("kopf", 0).toInt());
+    form->addRow("Schraube", headBox);
+    auto* sink = new QCheckBox("Kopf versenken");
+    sink->setChecked(st.value("versenken", true).toBool());
+    form->addRow("", sink);
+    auto* mateBox = new QComboBox;
+    mateBox->addItem("Mutter in Tasche (Austrittsseite)");
+    mateBox->addItem(QString::fromUtf8("Mutter außen mit Scheibe"));
+    mateBox->addItem("Einschmelzmutter (Schraube kommt vom Gegenteil)");
+    mateBox->addItem("Direkt in Kunststoff (Kernloch)");
+    mateBox->setCurrentIndex(st.value("gegen", 0).toInt());
+    form->addRow(QString::fromUtf8("Gegenstück"), mateBox);
+    left->addWidget(fScrew);
+    left->addStretch();
+
+    auto* right = new QVBoxLayout;
+    lay->addLayout(right, 1);
+    auto* info = new QLabel;
+    info->setWordWrap(true);
+    info->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    info->setAlignment(Qt::AlignTop | Qt::AlignLeft);
+    info->setMinimumWidth(320);
+    info->setFrameShape(QFrame::StyledPanel);
+    info->setStyleSheet("QLabel { background: white; padding: 8px; }");
+    right->addWidget(info, 1);
+    auto* box = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+    box->button(QDialogButtonBox::Ok)->setText("Erstellen");
+    auto* bCopy = box->addButton(QString::fromUtf8("Stückliste kopieren"), QDialogButtonBox::ActionRole);
+    right->addWidget(box);
+    connect(box, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
+    connect(box, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+
+    fw::BoltPlan plan;
+    fw::BoltJoint joint;
+    auto refresh = [&] {
+        const auto sk = cands[static_cast<size_t>(std::max(0, sketchBox->currentIndex()))];
+        fw::HoleFeature probe("", sk);
+        probe.flip = flip->isChecked();
+        const auto cs = probe.centers();
+        double tMin = 1e9, tMax = 0;
+        for (const auto& c : cs) {
+            const double t = fw::materialThickness(m_doc.body(), c, probe.direction());
+            tMin = std::min(tMin, t);
+            tMax = std::max(tMax, t);
+        }
+        if (cs.empty()) tMin = 0;
+        joint.size = sizeBox->currentText().toStdString();
+        joint.head = static_cast<fw::BoltJoint::Head>(headBox->currentIndex());
+        joint.mate = static_cast<fw::BoltJoint::Mate>(mateBox->currentIndex());
+        joint.sinkHead = sink->isChecked();
+        const bool through = mateBox->currentIndex() <= 1;
+        headBox->setEnabled(through);
+        sink->setEnabled(through && headBox->currentIndex() != 1);
+        plan = fw::planBolt(joint, tMin, static_cast<int>(cs.size()));
+        QLocale de(QLocale::German);
+        QString html = QString::fromUtf8("<b>%1 Schraubstelle(n)</b><br>Materialstärke: %2 mm")
+                           .arg(cs.size()).arg(de.toString(tMin, 'f', 1));
+        if (tMax - tMin > 0.1) html += QString::fromUtf8(" bis %1 mm (berechnet für die dünnste Stelle)").arg(de.toString(tMax, 'f', 1));
+        html += "<br><br><b>Bohrung</b><br>";
+        if (plan.ok) {
+            html += QString::fromUtf8("Ø %1 mm %2").arg(de.toString(plan.diameter), plan.through ? QString::fromUtf8("durchgehend")
+                                                                                              : QString::fromUtf8("%1 mm tief").arg(de.toString(plan.depth)));
+            if (plan.holeKind == 1) html += QString::fromUtf8("<br>Senkung Ø %1 × %2 mm").arg(de.toString(plan.cbDiameter), de.toString(plan.cbDepth));
+            if (plan.holeKind == 2) html += QString::fromUtf8("<br>Kegelsenkung 90°, Ø %1 mm").arg(de.toString(plan.csDiameter));
+            if (plan.exitPocket) html += QString::fromUtf8("<br>Muttertasche SW %1, %2 mm tief").arg(de.toString(plan.exitWidth), de.toString(plan.exitDepth));
+        }
+        html += "<br><br>" + QString::fromStdString(plan.note).toHtmlEscaped();
+        if (!plan.bom.empty()) {
+            html += QString::fromUtf8("<br><br><b>Stückliste</b>");
+            for (const auto& b : plan.bom) html += "<br>" + QString::fromStdString(b).toHtmlEscaped();
+        }
+        if (!plan.ok) html = "<span style='color:#b02020'>" + html + "</span>";
+        info->setText(html);
+        box->button(QDialogButtonBox::Ok)->setEnabled(plan.ok && !cs.empty());
+        bCopy->setEnabled(!plan.bom.empty());
+    };
+    connect(sketchBox, &QComboBox::currentIndexChanged, &dlg, refresh);
+    connect(flip, &QCheckBox::toggled, &dlg, refresh);
+    connect(sizeBox, &QComboBox::currentIndexChanged, &dlg, refresh);
+    connect(headBox, &QComboBox::currentIndexChanged, &dlg, refresh);
+    connect(mateBox, &QComboBox::currentIndexChanged, &dlg, refresh);
+    connect(sink, &QCheckBox::toggled, &dlg, refresh);
+    connect(bCopy, &QPushButton::clicked, &dlg, [&] {
+        QStringList lines;
+        for (const auto& b : plan.bom) lines << QString::fromStdString(b);
+        QApplication::clipboard()->setText(lines.join("\n"));
+        bCopy->setText("Kopiert");
+    });
+    refresh();
+    if (dlg.exec() != QDialog::Accepted || !plan.ok) return;
+    st.setValue("groesse", sizeBox->currentText());
+    st.setValue("kopf", headBox->currentIndex());
+    st.setValue("versenken", sink->isChecked());
+    st.setValue("gegen", mateBox->currentIndex());
+
+    auto h = std::make_shared<fw::HoleFeature>(m_doc.nextName("Schraubverbindung"), cands[static_cast<size_t>(sketchBox->currentIndex())]);
+    h->flip = flip->isChecked();
+    h->kind = static_cast<fw::HoleFeature::Kind>(plan.holeKind);
+    h->diameter = plan.diameter;
+    h->throughAll = plan.through;
+    h->depth = plan.through ? 10.0 : plan.depth;
+    h->tipAngle = plan.flatBottom || plan.through ? 0.0 : 118.0;
+    if (plan.holeKind == 1) { h->cbDiameter = plan.cbDiameter; h->cbDepth = plan.cbDepth; }
+    if (plan.holeKind == 2) { h->csDiameter = plan.csDiameter; h->csAngle = 90; }
+    h->exitPocket = plan.exitPocket;
+    h->exitWidth = plan.exitWidth;
+    h->exitDepth = plan.exitDepth;
+    m_doc.addFeature(h);
+    rebuild(true);
+    m_modified = true;
+    updateTitle();
+    if (!plan.bom.empty()) {
+        QStringList lines;
+        for (const auto& b : plan.bom) lines << QString::fromStdString(b);
+        statusBar()->showMessage(QString::fromUtf8("Benötigt: %1").arg(lines.join(", ")), 15000);
+    }
 }
 
 // --- SpaceMouse -----------------------------------------------------------------------------
@@ -2775,6 +2943,9 @@ void MainWindow::buildRibbon()
                                   makePanel("Beenden", {aExitPrint})}, true);
     m_ribbon->addTab(m_printPage, "3D-Druck");
 
+    auto* aBolt = act("Schraub-\nverbindung", Icon::Bolt, {}, [this] { cmdBoltConnection(); });
+    aBolt->setToolTip(QString::fromUtf8("Schraubverbindung: Bohrung, Kopfsenkung und Muttertasche passend zur Normschraube, mit Schraubenlänge und Stückliste"));
+    m_modelActions.push_back(aBolt);
     auto* aGear = act("Zahnrad", Icon::Gear, {}, [this] { cmdGenerator(0); });
     aGear->setToolTip(QString::fromUtf8("Zahnradgenerator: Stirnrad (gerade, schräg, Pfeil), Zahnradpaar mit Achsabstand, Zahnstange"));
     m_modelActions.push_back(aGear);
@@ -2789,7 +2960,7 @@ void MainWindow::buildRibbon()
     m_ribbon->addTab(m_modelTabPage, "3D-Modell");
     m_ribbon->addTab(makeRibbonPage({makePanel("Skizze", {aSketch}), makePanel("Erstellen", {aSheetFace, aFlange}),
                                      makePanel("Abwicklung", {aFlat})}), "Blech");
-    m_ribbon->addTab(makeRibbonPage({makePanel(QString::fromUtf8("Kraftübertragung"), {aGear}), makePanel("Federn", {aSpring})}), "Konstruktion");
+    m_ribbon->addTab(makeRibbonPage({makePanel("Befestigen", {aBolt}), makePanel(QString::fromUtf8("Kraftübertragung"), {aGear}), makePanel("Federn", {aSpring})}), "Konstruktion");
     m_ribbon->addTab(makeRibbonPage({makePanel("Messen", {aMeasureTool}), makePanel("Eigenschaften", {aMeasure}), makePanel("3D-Druck", {aPrintCheck, aCalibrate})}), QString::fromUtf8("Prüfen"));
     auto* aImportRibbon = act("Importieren", Icon::OpenDoc, {}, [this] { cmdImport(); });
     aImportRibbon->setToolTip(QString::fromUtf8("STEP- oder STL-Datei als Körper einfügen"));
@@ -4103,6 +4274,22 @@ bool MainWindow::buildModifyPanel(const fw::FeaturePtr& f)
         type->addRow("Senkungstiefe", cbdepth);
         type->addRow("Kegelsenkungs-Ø", csd);
         type->addRow("Kegelwinkel", csangle);
+        auto* exitBox = new QCheckBox(QString::fromUtf8("Muttertasche an der Austrittsseite"));
+        exitBox->setChecked(h->exitPocket);
+        exitBox->setToolTip(QString::fromUtf8("Sechskanttasche dort, wo die Bohrung den Körper verlässt (nur bei „Durch alle“)"));
+        type->addRow("", exitBox);
+        auto* exitW = new QDoubleSpinBox;
+        exitW->setRange(1, 60);
+        exitW->setDecimals(2);
+        exitW->setSuffix(" mm");
+        exitW->setValue(h->exitWidth);
+        auto* exitD = new QDoubleSpinBox;
+        exitD->setRange(0.2, 60);
+        exitD->setDecimals(2);
+        exitD->setSuffix(" mm");
+        exitD->setValue(h->exitDepth);
+        type->addRow(QString::fromUtf8("Tasche SW"), exitW);
+        type->addRow("Taschentiefe", exitD);
 
         auto* beh = m_panel->addSection("Verhalten");
         auto* endGroup = new QButtonGroup(m_panel);
@@ -4144,12 +4331,17 @@ bool MainWindow::buildModifyPanel(const fw::FeaturePtr& f)
             type->setRowVisible(normInfo, !normInfo->text().isEmpty());
             type->setRowVisible(csd, k == 2);
             type->setRowVisible(csangle, k == 2);
+            type->setRowVisible(exitW, exitBox->isChecked());
+            type->setRowVisible(exitD, exitBox->isChecked());
             const bool through = endGroup->checkedId() == 1;
             beh->setRowVisible(depth, !through);
             for (auto* b : tipGroup->buttons()) b->setEnabled(!through);
             centers->setText(QString::number(h->centers().size()));
         };
-        auto apply = [this, h, f, sk, sketchBox, flip, kindGroup, dia, cbd, cbdepth, csd, csangle, endGroup, depth, tipGroup, fitBox, fitClr, layoutRows] {
+        auto apply = [this, h, f, sk, sketchBox, flip, kindGroup, dia, cbd, cbdepth, csd, csangle, endGroup, depth, tipGroup, fitBox, fitClr, exitBox, exitW, exitD, layoutRows] {
+            h->exitPocket = exitBox->isChecked();
+            h->exitWidth = exitW->value();
+            h->exitDepth = exitD->value();
             const int si = sketchBox->currentIndex();
             if (si >= 0 && si < static_cast<int>(sk.size())) h->setSketch(sk[static_cast<size_t>(si)]);
             h->flip = flip->isChecked();
@@ -4182,6 +4374,9 @@ bool MainWindow::buildModifyPanel(const fw::FeaturePtr& f)
             apply();
         });
         connect(fitClr, &QDoubleSpinBox::valueChanged, m_panel, apply);
+        connect(exitBox, &QCheckBox::toggled, m_panel, apply);
+        connect(exitW, &QDoubleSpinBox::valueChanged, m_panel, apply);
+        connect(exitD, &QDoubleSpinBox::valueChanged, m_panel, apply);
         connect(norm, &QComboBox::currentIndexChanged, m_panel, [=](int i) {
             if (i <= 0 || i > static_cast<int>(presets->size())) { normInfo->clear(); layoutRows(); return; }
             const Preset& pr = (*presets)[static_cast<size_t>(i - 1)];

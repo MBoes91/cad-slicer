@@ -3,6 +3,8 @@
 #include "core/WorkFeatures.h"
 
 #include <BRepAdaptor_Curve.hxx>
+#include <IntCurvesFace_ShapeIntersector.hxx>
+#include <gp_Lin.hxx>
 #include <BRepAlgoAPI_Fuse.hxx>
 #include <BRepBndLib.hxx>
 #include <BRepBuilderAPI_MakeVertex.hxx>
@@ -181,8 +183,32 @@ TopoDS_Shape HoleFeature::tool(const TopoDS_Shape& body) const
             const double rTop = csDiameter / 2 + over * std::tan(csAngle * M_PI / 360.0);
             parts.push_back(BRepPrimAPI_MakeCone(gp_Ax2(start, d), rTop, r, h + over).Shape());
         }
+        if (exitPocket && throughAll) {
+            const double t = materialThickness(body, c, d);
+            if (t <= exitDepth + 1e-6) throw std::runtime_error("Muttertasche: Bauteil ist an dieser Stelle zu duenn");
+            if (exitWidth <= drillDiameter()) throw std::runtime_error("Muttertasche: Schluesselweite muss groesser als die Bohrung sein");
+            const gp_Pnt outP = c.Translated(gp_Vec(d) * (t + over));
+            const gp_Ax3 ax = m_sketch->plane();
+            gp_Ax3 local(outP, d.Reversed(), ax.XDirection().IsParallel(d, 1e-6) ? ax.YDirection() : ax.XDirection());
+            gp_Trsf tr;
+            tr.SetDisplacement(gp_Ax3(), local);
+            parts.push_back(hexPrism(exitWidth, 0, exitDepth + over).Moved(TopLoc_Location(tr)));
+        }
     }
     return fuseAll(parts);
+}
+
+double materialThickness(const TopoDS_Shape& body, const gp_Pnt& p, const gp_Dir& d)
+{
+    if (body.IsNull()) return 0;
+    IntCurvesFace_ShapeIntersector inter;
+    inter.Load(body, 1e-6);
+    const double back = 0.05; // knapp vor der Flaeche beginnen
+    inter.Perform(gp_Lin(p.Translated(gp_Vec(d) * -back), d), 0, 1e7);
+    double far = 0;
+    if (inter.IsDone())
+        for (int i = 1; i <= inter.NbPnt(); ++i) far = std::max(far, inter.WParameter(i) - back);
+    return far;
 }
 
 TopoDS_Shape HoleFeature::apply(const TopoDS_Shape& body) const

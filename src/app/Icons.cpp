@@ -800,6 +800,23 @@ void paint(Icon kind, QPainter& p)
         p.drawEllipse(QPointF(44, 18), 3.5, 3.5);
         break;
     }
+    case Icon::Bolt: {
+        // Zwei Platten im Schnitt, Zylinderschraube hindurch, Mutter unten
+        p.setPen(QPen(kInk, kPen));
+        p.setBrush(QColor(176, 188, 204));
+        p.drawRect(QRectF(4, 20, 22, 12));
+        p.drawRect(QRectF(38, 20, 22, 12));
+        p.setBrush(QColor(236, 160, 60));
+        p.drawRect(QRectF(4, 32, 22, 12));
+        p.drawRect(QRectF(38, 32, 22, 12));
+        p.setBrush(QColor(150, 160, 175));
+        p.drawRect(QRectF(27, 20, 10, 32));             // Schaft
+        p.drawRoundedRect(QRectF(21, 9, 22, 11), 2, 2);  // Kopf
+        p.drawRect(QRectF(20, 46, 24, 9));              // Mutter
+        p.setPen(QPen(kInk, 1.2));
+        for (int i = 0; i < 4; ++i) p.drawLine(QPointF(27, 36 + i * 4), QPointF(37, 34 + i * 4)); // Gewinde
+        break;
+    }
     case Icon::Spring: {
         // Schraubenfeder in Seitenansicht mit Endringen
         p.setPen(QPen(QColor(110, 122, 140), 3.2, Qt::SolidLine, Qt::RoundCap));

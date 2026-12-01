@@ -55,6 +55,7 @@ add_library(formwerk_core STATIC
   src/core/Lithophane.cpp
   src/core/Recovery.cpp
   src/core/Gears.cpp
+  src/core/BoltConnection.cpp
   src/core/SheetMetal.cpp
   src/core/Thread.cpp
   src/core/WorkFeatures.cpp
