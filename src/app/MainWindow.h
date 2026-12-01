@@ -331,6 +331,11 @@ private:
     void cmdLithophane();
     void cmdGenerator(int startTab);
     void cmdBoltConnection();
+    void cmdAddToQueue();
+    void cmdPrintQueue();
+    void cmdPrintStats();
+    void recordPrintStart(const QString& name, double seconds, double grams, double cost);
+    void recordPrintEnd(bool cancelled);
     void insertGeneratedBody(const TopoDS_Shape& shape, const std::string& base, const std::string& source);
     QString gcodeBaseName();
     void cmdSaveToSd();
@@ -391,4 +396,5 @@ private:
     QString m_sessionId;
     class QLockFile* m_sessionLock = nullptr;
     bool m_hasAutoSave = false;
+    bool m_pollWasPrinting = false;
 };

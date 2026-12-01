@@ -817,6 +817,34 @@ void paint(Icon kind, QPainter& p)
         for (int i = 0; i < 4; ++i) p.drawLine(QPointF(27, 36 + i * 4), QPointF(37, 34 + i * 4)); // Gewinde
         break;
     }
+    case Icon::Queue: {
+        // Stapel von Auftragskarten mit Uhr-Zeigern, vorderste mit Fortschrittsbalken
+        p.setPen(QPen(kInk, kPen));
+        for (int i = 2; i >= 0; --i) {
+            p.setBrush(i == 0 ? QColor(255, 255, 255) : QColor(222, 228, 236));
+            p.drawRoundedRect(QRectF(8 + i * 5, 26 - i * 9, 40, 26), 3, 3);
+        }
+        p.setPen(Qt::NoPen);
+        p.setBrush(QColor(220, 226, 234));
+        p.drawRect(QRectF(13, 42, 30, 5));
+        p.setBrush(QColor(47, 111, 191));
+        p.drawRect(QRectF(13, 42, 18, 5));
+        p.setBrush(QColor(236, 160, 60));
+        p.drawRect(QRectF(13, 31, 22, 4));
+        break;
+    }
+    case Icon::Stats: {
+        // Saeulendiagramm
+        p.setPen(QPen(kInk, kPen));
+        p.drawLine(QPointF(8, 8), QPointF(8, 56));
+        p.drawLine(QPointF(8, 56), QPointF(58, 56));
+        const double hs[] = {16, 28, 22, 38};
+        for (int i = 0; i < 4; ++i) {
+            p.setBrush(i == 3 ? QColor(236, 160, 60) : QColor(47, 111, 191));
+            p.drawRect(QRectF(14 + i * 11, 56 - hs[i], 8, hs[i]));
+        }
+        break;
+    }
     case Icon::Spring: {
         // Schraubenfeder in Seitenansicht mit Endringen
         p.setPen(QPen(QColor(110, 122, 140), 3.2, Qt::SolidLine, Qt::RoundCap));

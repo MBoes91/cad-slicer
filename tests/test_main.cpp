@@ -38,6 +38,7 @@
 #include "core/Recovery.h"
 #include "core/Gears.h"
 #include "core/BoltConnection.h"
+#include "slicer/PrintJobs.h"
 #include <BRepMesh_IncrementalMesh.hxx>
 #include <BRepAlgoAPI_Common.hxx>
 #include <filesystem>
@@ -988,6 +989,37 @@ static void testBoltConnection()
     CHECK(back.fromText(doc.toText()));
     CHECK(back.recompute());
     CHECK(std::abs(volume(back.body()) - volume(doc.body())) < 1e-3);
+}
+
+static void testPrintJobs()
+{
+    // Warteschlange: Werte mit Sonderzeichen ueberstehen Speichern und Laden
+    std::vector<fw::QueueJob> q(2);
+    q[0].id = "a1"; q[0].name = "Halter; links=2 %"; q[0].gcodeFile = "C:\\Druck\\a1.gcode"; q[0].seconds = 3600.5; q[0].grams = 12.25; q[0].cost = 0.87; q[0].added = 1700000000;
+    q[1].id = "b2"; q[1].name = "Deckel"; q[1].seconds = 600;
+    const auto q2 = fw::queueFromText(fw::queueToText(q));
+    CHECK(q2.size() == 2 && q2[0].name == q[0].name && q2[0].gcodeFile == q[0].gcodeFile && q2[0].seconds == 3600.5
+          && q2[0].grams == 12.25 && q2[0].added == 1700000000 && q2[1].id == "b2");
+    // Protokoll und Statistik
+    const std::int64_t now = 1764590400; // 01.12.2025 12:00 UTC
+    std::vector<fw::PrintRecord> log;
+    auto add = [&](const char* n, std::int64_t start, double sec, double g, double eur) {
+        fw::PrintRecord r; r.name = n; r.start = start; r.seconds = sec; r.grams = g; r.cost = eur; log.push_back(r);
+    };
+    add("A", now - 40 * 86400, 7200, 30, 1.0);
+    CHECK(fw::finishRunning(log, fw::PrintRecord::Result::Done, now - 40 * 86400 + 7000));
+    add("B", now - 3600 * 5, 3600, 20, 0.8);
+    CHECK(fw::finishRunning(log, fw::PrintRecord::Result::Cancelled, now - 3600 * 5 + 1800)); // nach der Haelfte abgebrochen
+    add("C", now - 600, 3600, 10, 0.5); // laeuft noch
+    const auto back = fw::printLogFromText(fw::printLogToText(log));
+    CHECK(back.size() == 3 && back[1].result == fw::PrintRecord::Result::Cancelled && back[2].result == fw::PrintRecord::Result::Running);
+    const fw::PrintStats st = fw::printStats(back, now, 12);
+    std::printf("Druckstatistik: %d Drucke, %.2f h, %.1f g, Erfolg %.0f %%\n", st.prints, st.hours, st.grams, st.successRate() * 100);
+    CHECK(st.prints == 2 && st.done == 1 && st.cancelled == 1);
+    CHECK(std::abs(st.hours - (7000 + 1800) / 3600.0) < 1e-9 && std::abs(st.grams - 40) < 1e-9 && std::abs(st.successRate() - 0.5) < 1e-9);
+    CHECK(st.months.size() == 12 && st.months.back().prints == 1 && st.months[9].prints == 1);
+    const std::string csv = fw::printLogCsv(back);
+    CHECK(csv.find("abgebrochen") != std::string::npos && csv.find("0,50") != std::string::npos);
 }
 
 static void testLithophane()
@@ -3057,6 +3089,7 @@ int main()
     testRecovery();
     testGears();
     testBoltConnection();
+    testPrintJobs();
     testAutoOrient();
     testPlacement();
     testSplit();

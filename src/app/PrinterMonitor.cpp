@@ -247,8 +247,9 @@ void PrinterMonitor::send(PrinterLink::Command c)
 {
     m_pause->setEnabled(false);
     m_cancel->setEnabled(false);
-    m_link->command(c, [this](bool ok, QString msg) {
+    m_link->command(c, [this, c](bool ok, QString msg) {
         emit message(msg);
+        if (ok && c == PrinterLink::Command::Cancel) emit printCancelled();
         if (!ok) QMessageBox::warning(this, "Drucker", msg);
         poll();
     });

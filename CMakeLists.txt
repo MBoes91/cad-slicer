@@ -83,6 +83,7 @@ add_library(formwerk_slicer STATIC
   src/slicer/MeshSlicer.cpp
   src/slicer/Calibration.cpp
   src/slicer/Cost.cpp
+  src/slicer/PrintJobs.cpp
   src/slicer/ThinWalls.cpp
   src/slicer/GcodeWriter.cpp
   src/slicer/Slicer.cpp

@@ -17,6 +17,8 @@
 #include "core/Lithophane.h"
 #include "core/Gears.h"
 #include "core/BoltConnection.h"
+#include "slicer/PrintJobs.h"
+#include <QTableWidget>
 #include "slicer/Settings.h"
 #include "core/PrintPlacement.h"
 #include "core/Thread.h"
@@ -349,7 +351,9 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent)
     connect(m_monitor, &PrinterMonitor::printFinished, this, [this](const QString& file) {
         statusBar()->showMessage(QString::fromUtf8("Druck fertig: %1").arg(file));
         QApplication::alert(this);
+        recordPrintEnd(false);
     });
+    connect(m_monitor, &PrinterMonitor::printCancelled, this, [this] { recordPrintEnd(true); });
     buildRibbon();
     buildBrowser();
     // 3D-Maus ueber Raw Input (Windows); FORMWERK_SPACEMOUSE_TEST spielt zum Pruefen ohne Geraet Bewegungen ab
@@ -1534,6 +1538,415 @@ void MainWindow::cmdBoltConnection()
     }
 }
 
+// --- Druck-Warteschlange und Druckstatistik ----------------------------------------------------
+
+namespace {
+
+QString jobsDir() { return QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation) + "/Warteschlange"; }
+QString printLogPath() { return QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation) + "/druckprotokoll.txt"; }
+
+std::string readAll(const QString& path)
+{
+    QFile f(path);
+    return f.open(QIODevice::ReadOnly) ? f.readAll().toStdString() : std::string();
+}
+
+void writeAll(const QString& path, const std::string& text)
+{
+    QDir().mkpath(QFileInfo(path).absolutePath());
+    QFile f(path);
+    if (f.open(QIODevice::WriteOnly | QIODevice::Truncate)) f.write(QByteArray::fromStdString(text));
+}
+
+std::vector<fw::QueueJob> loadQueue() { return fw::queueFromText(readAll(jobsDir() + "/warteschlange.txt")); }
+void saveQueue(const std::vector<fw::QueueJob>& q) { writeAll(jobsDir() + "/warteschlange.txt", fw::queueToText(q)); }
+std::vector<fw::PrintRecord> loadPrintLog() { return fw::printLogFromText(readAll(printLogPath())); }
+void savePrintLog(const std::vector<fw::PrintRecord>& l) { writeAll(printLogPath(), fw::printLogToText(l)); }
+
+QString hoursText(double seconds)
+{
+    const int min = static_cast<int>(seconds / 60.0 + 0.5);
+    return QString("%1:%2 h").arg(min / 60).arg(min % 60, 2, 10, QChar('0'));
+}
+
+// Balkendiagramm der Druckstunden je Monat
+class MonthChart : public QWidget {
+public:
+    explicit MonthChart(const fw::PrintStats& s, QWidget* parent = nullptr) : QWidget(parent), m_s(s) { setMinimumHeight(170); }
+protected:
+    void paintEvent(QPaintEvent*) override
+    {
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing);
+        p.fillRect(rect(), Qt::white);
+        const QRectF area(36, 12, width() - 48, height() - 40);
+        double mx = 1;
+        for (const auto& m : m_s.months) mx = std::max(mx, m.hours);
+        mx = std::ceil(mx / 4.0) * 4.0; // ganzzahlige Teilstriche
+        p.setPen(QColor(220, 224, 230));
+        QFont f = font();
+        f.setPixelSize(10);
+        p.setFont(f);
+        for (int i = 0; i <= 4; ++i) {
+            const double y = area.bottom() - area.height() * i / 4;
+            p.setPen(QColor(226, 230, 236));
+            p.drawLine(QPointF(area.left(), y), QPointF(area.right(), y));
+            p.setPen(QColor(110, 118, 130));
+            p.drawText(QRectF(0, y - 7, area.left() - 6, 14), Qt::AlignRight | Qt::AlignVCenter, QString::number(static_cast<int>(mx * i / 4)));
+        }
+        p.drawText(QRectF(0, 0, 60, 12), Qt::AlignLeft | Qt::AlignTop, "Stunden");
+        const int n = static_cast<int>(m_s.months.size());
+        const double slot = area.width() / std::max(1, n), bw = slot * 0.62;
+        static const char* names[] = {"Jan", "Feb", QT_TR_NOOP("Mär"), "Apr", "Mai", "Jun", "Jul", "Aug", "Sep", "Okt", "Nov", "Dez"};
+        for (int i = 0; i < n; ++i) {
+            const auto& m = m_s.months[static_cast<size_t>(i)];
+            const double h = area.height() * m.hours / mx;
+            const QRectF bar(area.left() + slot * i + (slot - bw) / 2, area.bottom() - h, bw, h);
+            p.setPen(Qt::NoPen);
+            p.setBrush(QColor(47, 111, 191));
+            if (h > 0) p.drawRoundedRect(bar.adjusted(0, 0, 0, std::min(3.0, h)), 2, 2);
+            p.setPen(QColor(90, 98, 110));
+            p.drawText(QRectF(area.left() + slot * i, area.bottom() + 4, slot, 14), Qt::AlignHCenter | Qt::AlignTop,
+                       QString::fromUtf8(names[(m.month + 11) % 12]));
+            if (m.prints > 0)
+                p.drawText(QRectF(area.left() + slot * i, area.bottom() + 17, slot, 14), Qt::AlignHCenter | Qt::AlignTop,
+                           QString::number(m.prints) + QString::fromUtf8("×"));
+        }
+    }
+private:
+    fw::PrintStats m_s;
+};
+
+} // namespace
+
+void MainWindow::recordPrintStart(const QString& name, double seconds, double grams, double cost)
+{
+    auto log = loadPrintLog();
+    // Ein noch als laufend markierter alter Druck ist offenbar ohne Rueckmeldung zu Ende gegangen
+    fw::finishRunning(log, fw::PrintRecord::Result::Done, QDateTime::currentSecsSinceEpoch());
+    fw::PrintRecord r;
+    r.name = name.toStdString();
+    r.printer = (PrinterLink::kindName(m_printer->config().kind) + " " + m_printer->config().url).toStdString();
+    r.start = QDateTime::currentSecsSinceEpoch();
+    r.seconds = seconds;
+    r.grams = grams;
+    r.cost = cost;
+    log.push_back(r);
+    savePrintLog(log);
+}
+
+void MainWindow::recordPrintEnd(bool cancelled)
+{
+    auto log = loadPrintLog();
+    if (!fw::finishRunning(log, cancelled ? fw::PrintRecord::Result::Cancelled : fw::PrintRecord::Result::Done,
+                           QDateTime::currentSecsSinceEpoch()))
+        return;
+    savePrintLog(log);
+    if (cancelled) return;
+    const auto q = loadQueue();
+    if (q.empty()) return;
+    auto* box = new QMessageBox(QMessageBox::Information, QString::fromUtf8("Druck fertig"),
+        QString::fromUtf8("Der Druck ist fertig. Nächster Auftrag in der Warteschlange: „%1“ (%2).\n\n"
+                          "Druckbett abräumen und dann in der Warteschlange starten.")
+            .arg(QString::fromStdString(q.front().name), hoursText(q.front().seconds)),
+        QMessageBox::NoButton, this);
+    box->setAttribute(Qt::WA_DeleteOnClose);
+    auto* open = box->addButton(QString::fromUtf8("Warteschlange öffnen"), QMessageBox::AcceptRole);
+    box->addButton(QString::fromUtf8("Später"), QMessageBox::RejectRole);
+    connect(open, &QPushButton::clicked, this, [this] { QTimer::singleShot(0, this, [this] { cmdPrintQueue(); }); });
+    box->open();
+}
+
+void MainWindow::cmdAddToQueue()
+{
+    if (!m_slice.ok) {
+        startSlice([this] { if (m_slice.ok) cmdAddToQueue(); });
+        return;
+    }
+    auto q = loadQueue();
+    fw::QueueJob j;
+    j.id = QDateTime::currentDateTime().toString("yyyyMMdd-HHmmss-zzz").toStdString();
+    j.name = gcodeBaseName().toStdString();
+    j.gcodeFile = (jobsDir() + "/" + QString::fromStdString(j.id) + ".gcode").toStdString();
+    j.profile = m_profile.name;
+    j.seconds = m_slice.estimatedSeconds;
+    j.grams = m_slice.filamentGrams;
+    j.cost = fw::printCost(m_slice, m_profile).total;
+    j.added = QDateTime::currentSecsSinceEpoch();
+    writeAll(QString::fromStdString(j.gcodeFile), m_slice.gcode);
+    q.push_back(j);
+    saveQueue(q);
+    double total = 0;
+    for (const auto& x : q) total += x.seconds;
+    statusBar()->showMessage(QString::fromUtf8("„%1“ in die Warteschlange gestellt (%2 Aufträge, zusammen %3)")
+                                 .arg(QString::fromStdString(j.name)).arg(q.size()).arg(hoursText(total)), 8000);
+}
+
+void MainWindow::cmdPrintQueue()
+{
+    QDialog dlg(this);
+    dlg.setWindowTitle("Druck-Warteschlange");
+    dlg.resize(760, 420);
+    auto* lay = new QVBoxLayout(&dlg);
+    auto* table = new QTableWidget(0, 5);
+    table->setHorizontalHeaderLabels({"Auftrag", "Druckzeit", "Filament", "Kosten", QString::fromUtf8("Hinzugefügt")});
+    table->verticalHeader()->setVisible(true);
+    table->setSelectionBehavior(QAbstractItemView::SelectRows);
+    table->setSelectionMode(QAbstractItemView::SingleSelection);
+    table->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    table->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
+    lay->addWidget(table, 1);
+    auto* sum = new QLabel;
+    lay->addWidget(sum);
+    auto* row = new QHBoxLayout;
+    auto* bAdd = new QPushButton(makeIcon(Icon::Slice), QString::fromUtf8("Aktuellen Druck hinzufügen"));
+    auto* bUp = new QPushButton(QString::fromUtf8("▲"));
+    auto* bDown = new QPushButton(QString::fromUtf8("▼"));
+    auto* bDel = new QPushButton("Entfernen");
+    auto* bSave = new QPushButton(QString::fromUtf8("G-Code speichern …"));
+    auto* bStart = new QPushButton(makeIcon(Icon::PrintSend), "Am Drucker starten");
+    bUp->setFixedWidth(36);
+    bDown->setFixedWidth(36);
+    bStart->setDefault(true);
+    for (QWidget* w : {static_cast<QWidget*>(bAdd), static_cast<QWidget*>(bUp), static_cast<QWidget*>(bDown),
+                       static_cast<QWidget*>(bDel), static_cast<QWidget*>(bSave)})
+        row->addWidget(w);
+    row->addStretch();
+    row->addWidget(bStart);
+    lay->addLayout(row);
+    auto* hint = new QLabel(QString::fromUtf8("Der nächste Auftrag startet nie von selbst: erst das Druckbett abräumen, dann starten. "
+                                              "Ist ein Druck fertig, meldet FormWerk den nächsten Auftrag."));
+    hint->setWordWrap(true);
+    hint->setStyleSheet("color: #5a6270;");
+    lay->addWidget(hint);
+    auto* close = new QDialogButtonBox(QDialogButtonBox::Close);
+    connect(close, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+    lay->addWidget(close);
+
+    std::vector<fw::QueueJob> q = loadQueue();
+    QLocale de(QLocale::German);
+    auto fill = [&](int select) {
+        table->setRowCount(static_cast<int>(q.size()));
+        double t = 0, g = 0, c = 0;
+        for (size_t i = 0; i < q.size(); ++i) {
+            const auto& j = q[i];
+            const int r = static_cast<int>(i);
+            table->setItem(r, 0, new QTableWidgetItem(QString::fromStdString(j.name)));
+            table->item(r, 0)->setToolTip(QString::fromUtf8("Profil: %1").arg(QString::fromStdString(j.profile)));
+            table->setItem(r, 1, new QTableWidgetItem(hoursText(j.seconds)));
+            table->setItem(r, 2, new QTableWidgetItem(de.toString(j.grams, 'f', 1) + " g"));
+            table->setItem(r, 3, new QTableWidgetItem(de.toString(j.cost, 'f', 2) + QString::fromUtf8(" €")));
+            table->setItem(r, 4, new QTableWidgetItem(QDateTime::fromSecsSinceEpoch(j.added).toString("dd.MM. HH:mm")));
+            t += j.seconds;
+            g += j.grams;
+            c += j.cost;
+        }
+        sum->setText(q.empty() ? QString::fromUtf8("Die Warteschlange ist leer.")
+                               : QString::fromUtf8("%1 Aufträge · zusammen %2 · %3 g Filament · %4 €")
+                                     .arg(q.size()).arg(hoursText(t), de.toString(g, 'f', 0), de.toString(c, 'f', 2)));
+        if (select >= 0 && select < static_cast<int>(q.size())) table->selectRow(select);
+        else if (!q.empty()) table->selectRow(0);
+    };
+    auto current = [&] { return table->currentRow(); };
+    auto update = [&] {
+        const int r = current();
+        const bool has = r >= 0 && r < static_cast<int>(q.size());
+        bUp->setEnabled(has && r > 0);
+        bDown->setEnabled(has && r + 1 < static_cast<int>(q.size()));
+        bDel->setEnabled(has);
+        bSave->setEnabled(has);
+        bStart->setEnabled(has);
+    };
+    connect(table, &QTableWidget::itemSelectionChanged, &dlg, update);
+    fill(0);
+    update();
+    connect(bAdd, &QPushButton::clicked, &dlg, [&] {
+        dlg.accept();
+        QTimer::singleShot(0, this, [this] {
+            if (m_slice.ok) { cmdAddToQueue(); cmdPrintQueue(); }
+            else startSlice([this] { if (m_slice.ok) { cmdAddToQueue(); cmdPrintQueue(); } });
+        });
+    });
+    bAdd->setEnabled(m_docOpen);
+    auto move = [&](int d) {
+        const int r = current();
+        if (r < 0 || r + d < 0 || r + d >= static_cast<int>(q.size())) return;
+        std::swap(q[static_cast<size_t>(r)], q[static_cast<size_t>(r + d)]);
+        saveQueue(q);
+        fill(r + d);
+    };
+    connect(bUp, &QPushButton::clicked, &dlg, [&] { move(-1); });
+    connect(bDown, &QPushButton::clicked, &dlg, [&] { move(1); });
+    connect(bDel, &QPushButton::clicked, &dlg, [&] {
+        const int r = current();
+        if (r < 0) return;
+        if (QMessageBox::question(&dlg, "Entfernen", QString::fromUtf8("„%1“ aus der Warteschlange entfernen?")
+                                      .arg(QString::fromStdString(q[static_cast<size_t>(r)].name))) != QMessageBox::Yes)
+            return;
+        QFile::remove(QString::fromStdString(q[static_cast<size_t>(r)].gcodeFile));
+        q.erase(q.begin() + r);
+        saveQueue(q);
+        fill(r);
+    });
+    connect(bSave, &QPushButton::clicked, &dlg, [&] {
+        const int r = current();
+        if (r < 0) return;
+        const auto& j = q[static_cast<size_t>(r)];
+        const QString path = QFileDialog::getSaveFileName(&dlg, "G-Code speichern", QString::fromStdString(j.name) + ".gcode", "G-Code (*.gcode)");
+        if (path.isEmpty()) return;
+        QFile::remove(path);
+        if (!QFile::copy(QString::fromStdString(j.gcodeFile), path))
+            QMessageBox::warning(&dlg, "G-Code speichern", "Die Datei konnte nicht geschrieben werden.");
+    });
+    connect(bStart, &QPushButton::clicked, &dlg, [&] {
+        const int r = current();
+        if (r < 0) return;
+        if (!m_printer->configured() && !cmdPrinterSetup()) return;
+        if (!m_printer->configured()) return;
+        const fw::QueueJob j = q[static_cast<size_t>(r)];
+        if (QMessageBox::question(&dlg, "Am Drucker starten",
+                QString::fromUtf8("„%1“ an %2 senden und drucken?\n\nIst das Druckbett frei?")
+                    .arg(QString::fromStdString(j.name), PrinterLink::kindName(m_printer->config().kind))) != QMessageBox::Yes)
+            return;
+        QFile f(QString::fromStdString(j.gcodeFile));
+        if (!f.open(QIODevice::ReadOnly)) {
+            QMessageBox::warning(&dlg, "Warteschlange", QString::fromUtf8("Der G-Code des Auftrags fehlt."));
+            return;
+        }
+        const QByteArray gcode = f.readAll();
+        f.close();
+        statusBar()->showMessage(QString::fromUtf8("Sende „%1“ an den Drucker …").arg(QString::fromStdString(j.name)));
+        m_printer->upload(gcode, QString::fromStdString(j.name) + ".gcode", true, [this, j](bool ok, QString msg) {
+            if (!ok) {
+                statusBar()->clearMessage();
+                QMessageBox::warning(this, "Warteschlange", msg);
+                return;
+            }
+            statusBar()->showMessage(msg, 8000);
+            recordPrintStart(QString::fromStdString(j.name), j.seconds, j.grams, j.cost);
+            auto rest = loadQueue();
+            rest.erase(std::remove_if(rest.begin(), rest.end(), [&](const fw::QueueJob& x) { return x.id == j.id; }), rest.end());
+            saveQueue(rest);
+            QFile::remove(QString::fromStdString(j.gcodeFile));
+            m_printPoll->start(5000);
+            pollPrinter();
+            m_monitorDock->show();
+        });
+        dlg.accept();
+    });
+    dlg.exec();
+}
+
+void MainWindow::cmdPrintStats()
+{
+    auto log = loadPrintLog();
+    QDialog dlg(this);
+    dlg.setWindowTitle("Druckstatistik");
+    dlg.resize(820, 600);
+    auto* lay = new QVBoxLayout(&dlg);
+    auto* tiles = new QHBoxLayout;
+    lay->addLayout(tiles);
+    auto* chartHost = new QVBoxLayout;
+    lay->addLayout(chartHost);
+    auto* table = new QTableWidget(0, 6);
+    table->setHorizontalHeaderLabels({"Druck", "Start", "Dauer", "Filament", "Kosten", "Ergebnis"});
+    table->setSelectionBehavior(QAbstractItemView::SelectRows);
+    table->setSelectionMode(QAbstractItemView::SingleSelection);
+    table->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    table->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
+    table->verticalHeader()->hide();
+    lay->addWidget(table, 1);
+    auto* row = new QHBoxLayout;
+    auto* result = new QComboBox;
+    for (auto r : {fw::PrintRecord::Result::Done, fw::PrintRecord::Result::Cancelled, fw::PrintRecord::Result::Failed})
+        result->addItem(QString::fromUtf8(fw::printResultName(r)), static_cast<int>(r));
+    auto* bSet = new QPushButton("Ergebnis setzen");
+    bSet->setToolTip(QString::fromUtf8("Z. B. einen misslungenen Druck als „fehlgeschlagen“ eintragen"));
+    auto* bDel = new QPushButton(QString::fromUtf8("Eintrag löschen"));
+    auto* bCsv = new QPushButton(QString::fromUtf8("Als CSV speichern …"));
+    row->addWidget(new QLabel(QString::fromUtf8("Gewählter Druck:")));
+    row->addWidget(result);
+    row->addWidget(bSet);
+    row->addWidget(bDel);
+    row->addStretch();
+    row->addWidget(bCsv);
+    lay->addLayout(row);
+    auto* close = new QDialogButtonBox(QDialogButtonBox::Close);
+    connect(close, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+    lay->addWidget(close);
+
+    QLocale de(QLocale::German);
+    QWidget* chart = nullptr;
+    auto fill = [&] {
+        const fw::PrintStats st = fw::printStats(log, QDateTime::currentSecsSinceEpoch(), 12);
+        while (QLayoutItem* it = tiles->takeAt(0)) {
+            delete it->widget();
+            delete it;
+        }
+        auto tile = [&](const QString& value, const QString& label) {
+            auto* w = new QLabel(QString("<div style='font-size:20px; font-weight:bold; color:#26364d'>%1</div>"
+                                         "<div style='color:#5a6270'>%2</div>").arg(value, label));
+            w->setStyleSheet("QLabel { background: white; border: 1px solid #d5dbe3; border-radius: 4px; padding: 8px 12px; }");
+            tiles->addWidget(w, 1);
+        };
+        tile(QString::number(st.prints), "Drucke");
+        tile(de.toString(st.hours, 'f', 1) + " h", "Druckzeit");
+        tile(st.grams >= 1000 ? de.toString(st.grams / 1000, 'f', 2) + " kg" : de.toString(st.grams, 'f', 0) + " g", "Filament");
+        tile(de.toString(st.cost, 'f', 2) + QString::fromUtf8(" €"), "Kosten");
+        tile(st.prints > 0 ? de.toString(st.successRate() * 100, 'f', 0) + " %" : QString::fromUtf8("–"),
+             QString::fromUtf8("Erfolgsquote (%1 fertig, %2 abgebrochen, %3 fehlgeschlagen)").arg(st.done).arg(st.cancelled).arg(st.failed));
+        delete chart;
+        chart = new MonthChart(st);
+        chartHost->addWidget(chart);
+        table->setRowCount(static_cast<int>(log.size()));
+        // neueste zuerst
+        for (size_t k = 0; k < log.size(); ++k) {
+            const auto& r = log[log.size() - 1 - k];
+            const int i = static_cast<int>(k);
+            table->setItem(i, 0, new QTableWidgetItem(QString::fromStdString(r.name)));
+            table->item(i, 0)->setToolTip(QString::fromStdString(r.printer));
+            table->setItem(i, 1, new QTableWidgetItem(QDateTime::fromSecsSinceEpoch(r.start).toString("dd.MM.yyyy HH:mm")));
+            table->setItem(i, 2, new QTableWidgetItem(hoursText(r.actualSeconds())));
+            table->setItem(i, 3, new QTableWidgetItem(de.toString(r.grams, 'f', 1) + " g"));
+            table->setItem(i, 4, new QTableWidgetItem(de.toString(r.cost, 'f', 2) + QString::fromUtf8(" €")));
+            auto* res = new QTableWidgetItem(QString::fromUtf8(fw::printResultName(r.result)));
+            if (r.result == fw::PrintRecord::Result::Failed) res->setForeground(QColor(176, 32, 32));
+            else if (r.result == fw::PrintRecord::Result::Done) res->setForeground(QColor(32, 128, 64));
+            table->setItem(i, 5, res);
+        }
+        for (int c = 1; c <= 5; ++c) table->resizeColumnToContents(c);
+    };
+    fill();
+    auto selected = [&]() -> int {
+        const int r = table->currentRow();
+        return r < 0 || r >= static_cast<int>(log.size()) ? -1 : static_cast<int>(log.size()) - 1 - r;
+    };
+    connect(bSet, &QPushButton::clicked, &dlg, [&] {
+        const int i = selected();
+        if (i < 0) return;
+        auto& r = log[static_cast<size_t>(i)];
+        r.result = static_cast<fw::PrintRecord::Result>(result->currentData().toInt());
+        if (r.end <= r.start) r.end = r.start + static_cast<std::int64_t>(r.seconds);
+        savePrintLog(log);
+        fill();
+    });
+    connect(bDel, &QPushButton::clicked, &dlg, [&] {
+        const int i = selected();
+        if (i < 0) return;
+        if (QMessageBox::question(&dlg, "Druckstatistik", QString::fromUtf8("Diesen Eintrag löschen?")) != QMessageBox::Yes) return;
+        log.erase(log.begin() + i);
+        savePrintLog(log);
+        fill();
+    });
+    connect(bCsv, &QPushButton::clicked, &dlg, [&] {
+        const QString path = QFileDialog::getSaveFileName(&dlg, "Druckstatistik speichern", "Druckstatistik.csv", "CSV (*.csv)");
+        if (path.isEmpty()) return;
+        // UTF-8 mit BOM, damit Excel die Umlaute richtig zeigt
+        writeAll(path, "\xEF\xBB\xBF" + fw::printLogCsv(log));
+    });
+    dlg.exec();
+}
+
 // --- SpaceMouse -----------------------------------------------------------------------------
 
 void MainWindow::cmdSpaceMouse()
@@ -2699,6 +3112,16 @@ void MainWindow::buildRibbon()
     aMonitor->setText(QString::fromUtf8("Drucker-\nmonitor"));
     aMonitor->setIcon(makeIcon(Icon::Monitor));
     aMonitor->setToolTip(QString::fromUtf8("Druckermonitor: Kamerabild, Fortschritt, Schicht und Temperaturen live; Druck anhalten oder abbrechen"));
+    auto* aQueue = act("Warte-\nschlange", Icon::Queue, {}, [this] { cmdPrintQueue(); });
+    aQueue->setToolTip(QString::fromUtf8("Druck-Warteschlange: Aufträge sammeln, ordnen und nacheinander am Drucker starten; Druckstatistik"));
+    {
+        auto* menu = new QMenu(this);
+        menu->addAction(makeIcon(Icon::Queue), QString::fromUtf8("Aktuellen Druck zur Warteschlange hinzufügen"), this, [this] { cmdAddToQueue(); });
+        menu->addAction(QString::fromUtf8("Warteschlange öffnen …"), this, [this] { cmdPrintQueue(); });
+        menu->addSeparator();
+        menu->addAction(makeIcon(Icon::Stats), QString::fromUtf8("Druckstatistik …"), this, [this] { cmdPrintStats(); });
+        aQueue->setMenu(menu);
+    }
     auto* aCost = act("Kosten", Icon::Cost, {}, [this] { cmdCost(); });
     aCost->setToolTip(QString::fromUtf8("Kostenrechnung: Filament, Strom und Verschleiß für diesen Druck und je Teil"));
     m_actExitPrint = aExitPrint; m_actSlice = aSlice; m_actSaveGcode = aSave;
@@ -2939,7 +3362,7 @@ void MainWindow::buildRibbon()
     m_docActions.push_back(aSaveAll);
     m_printPage = makeRibbonPage({printerPanel, splitPanel, makePanel("Ausrichten", {aPlace, aLayFlat}),
                                   makePanel("Modifikatoren", {aZone, aEnforce, aBlock}),
-                                  makePanel("Ergebnis", {m_previewAction, aSave, aCost, aMonitor}), layerPanel,
+                                  makePanel("Ergebnis", {m_previewAction, aSave, aCost, aQueue, aMonitor}), layerPanel,
                                   makePanel("Beenden", {aExitPrint})}, true);
     m_ribbon->addTab(m_printPage, "3D-Druck");
 
@@ -5742,6 +6165,7 @@ void MainWindow::cmdSendToPrinter()
         }
         statusBar()->showMessage(msg, 8000);
         if (start) {
+            recordPrintStart(gcodeBaseName(), m_slice.estimatedSeconds, m_slice.filamentGrams, fw::printCost(m_slice, m_profile).total);
             m_printPoll->start(5000);
             pollPrinter();
             m_monitorDock->show();
@@ -5765,6 +6189,8 @@ void MainWindow::pollPrinter()
         m_printerStatus->setText(text);
         m_printerStatus->setToolTip(s.file);
         m_printerStatus->show();
+        if (m_pollWasPrinting && !s.printing && s.state != QString::fromUtf8("Pausiert") && s.progress > 0.99) recordPrintEnd(false);
+        m_pollWasPrinting = s.printing || s.state == QString::fromUtf8("Pausiert");
         if (!s.printing && s.state != QString::fromUtf8("Pausiert")) m_printPoll->stop();
     });
 }

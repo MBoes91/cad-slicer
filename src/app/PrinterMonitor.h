@@ -41,6 +41,7 @@ signals:
     void setupRequested();
     void message(const QString& text);   // fuer die Statusleiste
     void printFinished(const QString& file);
+    void printCancelled();
 
 private:
     void poll();
