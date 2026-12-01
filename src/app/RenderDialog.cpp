@@ -7,7 +7,6 @@
 #include <BRepPrimAPI_MakeBox.hxx>
 #include <Bnd_Box.hxx>
 #include <Graphic3d_BSDF.hxx>
-#include <Graphic3d_Fresnel.hxx>
 #include <Graphic3d_Vec3.hxx>
 #include <Graphic3d_Vec4.hxx>
 #include <Graphic3d_MaterialAspect.hxx>
