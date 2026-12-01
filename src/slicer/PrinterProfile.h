@@ -110,6 +110,8 @@ struct PrinterProfile {
 
     // Waende
     int perimeters = 2;
+    // Vasenmodus: nach den Bodenschichten nur noch die Aussenwand als durchgehende Spirale (ohne Naht, ohne Deckel)
+    bool vaseMode = false;
     bool outerWallFirst = false;
     // Duenne Waende: Bereiche schmaler als zwei Linien als eine Linie mit passender Breite drucken
     bool thinWalls = true;

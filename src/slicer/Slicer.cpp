@@ -1182,6 +1182,32 @@ SliceResult sliceImpl(const TopoDS_Shape& bodyIn, const PrinterProfile& pp, cons
             }
         }
 
+        // --- Vasenmodus: ab den Bodenschichten nur die groesste Aussenwand -------
+        const size_t vaseStart = static_cast<size_t>(std::max(1, pp.bottomLayers));
+        if (pp.vaseMode) {
+            bool several = false;
+            for (size_t i = vaseStart; i < n; ++i) {
+                SlicedLayer& L = res.layers[i];
+                int best = -1, loops = 0;
+                double bestLen = 0;
+                for (size_t k = 0; k < L.paths.size(); ++k) {
+                    const ToolPath& tp = L.paths[k];
+                    if (tp.type != PathType::OuterWall || !tp.closed) continue;
+                    ++loops;
+                    double len = 0;
+                    for (size_t j = 0; j < tp.points.size(); ++j) len += std::sqrt(dist2(tp.points[j], tp.points[(j + 1) % tp.points.size()]));
+                    if (len > bestLen) { bestLen = len; best = static_cast<int>(k); }
+                }
+                several = several || loops > 1;
+                std::vector<ToolPath> keep;
+                if (best >= 0) keep.push_back(L.paths[static_cast<size_t>(best)]);
+                L.paths = std::move(keep);
+            }
+            if (several)
+                res.warnings.push_back("Vasenmodus: Das Teil hat in manchen Schichten mehrere Konturen (z. B. Loecher oder getrennte Teile). "
+                                       "Gedruckt wird jeweils nur die groesste Aussenwand.");
+        }
+
         // --- G-Code --------------------------------------------------------------
         GcodeWriter g(pp);
         g.comment("Erzeugt mit FormWerk");
@@ -1214,8 +1240,16 @@ SliceResult sliceImpl(const TopoDS_Shape& bodyIn, const PrinterProfile& pp, cons
                 if (pp.nozzleTemp != pp.nozzleTempFirstLayer) g.raw("M104 S" + std::to_string(pp.nozzleTemp));
                 if (pp.bedTemp != pp.bedTempFirstLayer) g.raw("M140 S" + std::to_string(pp.bedTemp));
             }
-            g.retract();
-            g.moveZ(L.z);
+            const bool vase = pp.vaseMode && i >= vaseStart;
+            // Im Vasenmodus beginnt die Spirale auf der Hoehe der Schicht darunter und steigt waehrend der Runde an
+            const double vaseFrom = i > 0 ? res.layers[i - 1].z : 0.0;
+            if (!vase) {
+                g.retract();
+                g.moveZ(L.z);
+            } else if (i == vaseStart) {
+                g.retract();
+                g.moveZ(vaseFrom);
+            }
             if (static_cast<int>(i) + 1 == pp.fanFromLayer) g.setFan(pp.fanPercent);
 
             // Reihenfolge innerhalb der Typen nach Leerweg optimieren
@@ -1426,7 +1460,18 @@ SliceResult sliceImpl(const TopoDS_Shape& bodyIn, const PrinterProfile& pp, cons
                 }
                 const size_t m = tp.points.size();
                 const size_t segs = tp.closed ? m : m - 1;
+                // Vasenmodus: Z waechst entlang der Runde von der Schicht darunter bis zu dieser Schicht
+                const bool spiral = vase && tp.type == PathType::OuterWall;
+                double loopLen = 0, done = 0;
+                if (spiral)
+                    for (size_t k = 0; k < segs; ++k) loopLen += std::sqrt(dist2(tp.points[k], tp.points[(k + 1) % m]));
                 for (size_t k = 0; k < segs; ++k) {
+                    if (spiral && loopLen > 1e-9) {
+                        const Vec2& b = tp.points[(k + 1) % m];
+                        done += std::sqrt(dist2(tp.points[k], b));
+                        g.extrudeToZ(b.x, b.y, vaseFrom + (L.z - vaseFrom) * done / loopLen, slowed(speed), L.height);
+                        continue;
+                    }
                     const bool over = k < tp.overhang.size() && tp.overhang[k];
                     if (over && overhangFan < 0) {
                         overhangFan = g.fan();

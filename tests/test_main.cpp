@@ -787,6 +787,46 @@ static void testStandardParts()
     }
 }
 
+static void testVaseMode()
+{
+    // Zylinder 30 mm Durchmesser, 20 mm hoch: 4 Bodenschichten, danach eine stetig steigende Spirale
+    const TopoDS_Shape cup = BRepPrimAPI_MakeCylinder(15, 20).Shape();
+    fw::PrinterProfile pp;
+    pp.vaseMode = true;
+    pp.bottomLayers = 4;
+    const auto r = fw::slice(cup, pp);
+    CHECK(r.ok);
+    // Ab Schicht 4 nur noch ein Weg je Schicht
+    bool single = true;
+    for (size_t i = 4; i < r.layers.size(); ++i) single = single && r.layers[i].paths.size() == 1;
+    CHECK(single);
+    // Im Spiralteil: Z nie fallend, viele kleine Schritte, keine Rueckzuege
+    const size_t at = r.gcode.find(";LAYER:5\n");
+    CHECK(at != std::string::npos);
+    std::istringstream in(r.gcode.substr(at, r.gcode.find(";LAYER:90") - at));
+    std::string line;
+    double lastZ = -1, lastE = -1;
+    int zMoves = 0;
+    bool monotonic = true, noRetract = true;
+    while (std::getline(in, line)) {
+        if (line.rfind("G1", 0) != 0) continue;
+        const size_t zp = line.find(" Z"), ep = line.find(" E");
+        if (zp != std::string::npos && line.find(" X") != std::string::npos) {
+            const double z = std::stod(line.substr(zp + 2));
+            if (lastZ >= 0 && z < lastZ - 1e-6) monotonic = false;
+            lastZ = z;
+            ++zMoves;
+        }
+        if (ep != std::string::npos) {
+            const double e = std::stod(line.substr(ep + 2));
+            if (lastE >= 0 && e < lastE - 1e-9) noRetract = false;
+            lastE = e;
+        }
+    }
+    std::printf("Vasenmodus: %d Spiralschritte, Z bis %.2f\n", zMoves, lastZ);
+    CHECK(monotonic && noRetract && zMoves > 500);
+}
+
 static void testSpaceMouse()
 {
     fw::SpaceMouseState st;
@@ -2775,6 +2815,7 @@ int main()
     testSheetMetal();
     testThreeMF();
     testSpaceMouse();
+    testVaseMode();
     testAutoOrient();
     testPlacement();
     testSplit();

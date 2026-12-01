@@ -195,4 +195,20 @@ void GcodeWriter::extrudeTo(double x, double y, double speedMmS, double layerHei
     m_x = x; m_y = y;
 }
 
+void GcodeWriter::extrudeToZ(double x, double y, double z, double speedMmS, double layerHeight, double flowScale)
+{
+    unretract();
+    const double d = std::hypot(x - m_x, y - m_y);
+    if (d < 1e-4) return;
+    const double filamentArea = M_PI * m_p.filamentDiameter * m_p.filamentDiameter / 4.0;
+    const double w = m_p.lineWidth, h = layerHeight;
+    const double area = (w - h) * h + M_PI * h * h / 4.0;
+    m_e += d * area / filamentArea * m_p.flowPercent / 100.0 * flowScale;
+    m_out << "G1 F" << std::setprecision(0) << speedMmS * 60
+          << std::setprecision(3) << " X" << x << " Y" << y << " Z" << z
+          << " E" << std::setprecision(5) << m_e << '\n';
+    m_seconds += d / speedMmS;
+    m_x = x; m_y = y; m_z = z;
+}
+
 } // namespace fw

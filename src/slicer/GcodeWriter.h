@@ -25,6 +25,8 @@ public:
     // Leerfahrt ueber Zwischenpunkte innerhalb des Teils, ohne Rueckzug (Combing)
     void travelInside(const std::vector<std::pair<double, double>>& via);
     void extrudeTo(double x, double y, double speedMmS, double layerHeight, double flowScale = 1.0);
+    // Wie extrudeTo, aber Z steigt mit (Vasenmodus)
+    void extrudeToZ(double x, double y, double z, double speedMmS, double layerHeight, double flowScale = 1.0);
     int fan() const { return m_fan; }
     void retract();
     void unretract();

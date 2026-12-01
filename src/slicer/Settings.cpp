@@ -136,6 +136,8 @@ const std::vector<SettingDef>& settingDefs()
           "mit genau passender Breite gedruckt, statt doppelt oder gar nicht."),
         D("thin_min_width", "Wände", "Dünnste Linie", &P::thinMinWidth, 0.1, 0.4, "mm", true,
           "Noch schmalere Stellen werden weggelassen."),
+        B("vase_mode", "Wände", "Vasenmodus (Spirale)", &P::vaseMode, false,
+          "Nach den Bodenschichten wird nur noch die Außenwand gedruckt, Z steigt dabei stetig an: keine Naht, keine Füllung, kein Deckel. Für Vasen, Becher und Hüllen."),
         B("fuzzy_skin", "Wände", "Fuzzy Skin (raue Oberfläche)", &P::fuzzySkin, false,
           "Die Außenwand zittert zufällig ein paar Zehntel hin und her: raue, griffige Oberfläche, die Schichtlinien und "
           "kleine Fehler versteckt. Gut für Griffe und Gehäuse. Die erste Schicht bleibt glatt."),
