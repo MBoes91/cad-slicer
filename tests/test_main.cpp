@@ -30,6 +30,7 @@
 #include "slicer/Slicer.h"
 #include "slicer/Arrange.h"
 #include "slicer/Calibration.h"
+#include "slicer/Cost.h"
 #include <BRepBuilderAPI_Transform.hxx>
 
 #include <BRepGProp.hxx>
@@ -1966,6 +1967,23 @@ static void testCalibration()
     CHECK(std::abs(fw::eStepsFromMeasurement(93, 100, 95) - 97.894) < 0.01);
     CHECK(fw::eStepsSaveGcode(97.89).find("M92 E97.89") != std::string::npos);
 
+    // Kostenrechnung: 100 g bei 25 EUR/kg, 5 h bei 120 W und 0,30 EUR/kWh, 0,10 EUR/h Verschleiss, 10 % Aufschlag, 4 Teile
+    {
+        fw::PrinterProfile cp;
+        cp.filamentCostPerKg = 25;
+        cp.printerWatts = 120;
+        cp.electricityPrice = 0.30;
+        cp.machineCostPerHour = 0.10;
+        cp.costSurchargePercent = 10;
+        const auto c = fw::printCost(100, 5 * 3600, cp, 4);
+        CHECK(std::abs(c.filament - 2.5) < 1e-9 && std::abs(c.kWh - 0.6) < 1e-9 && std::abs(c.energy - 0.18) < 1e-9);
+        CHECK(std::abs(c.machine - 0.5) < 1e-9 && std::abs(c.total - 3.498) < 1e-9 && std::abs(c.perPart() - 0.8745) < 1e-9);
+        const std::string rep = fw::costReport(c, cp);
+        CHECK(rep.find("Summe: 3,50") != std::string::npos && rep.find("Je Teil (4 Stück): 0,87") != std::string::npos);
+        // Profil speichert die Kostenwerte
+        fw::PrinterProfile back;
+        CHECK(fw::deserializeProfile(fw::serializeProfile(cp), back) && back.printerWatts == 120 && back.costSurchargePercent == 10);
+    }
     // Linear Advance (Marlin): K 0..0,1 in 0,02er-Schritten -> 6 Abschnitte, M900 im G-Code
     {
         const auto pa = fw::pressureAdvanceTower(pp, 1, 0, 0.1, 0.02);

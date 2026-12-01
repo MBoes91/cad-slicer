@@ -277,6 +277,14 @@ const std::vector<SettingDef>& settingDefs()
         D("filament_density", "Material", "Dichte", &P::filamentDensity, 0.5, 3.0, "g/cm³", true),
         D("filament_cost", "Material", "Preis", &P::filamentCostPerKg, 0, 200, "€/kg", true),
 
+        D("printer_watts", "Kosten", "Leistung des Druckers", &P::printerWatts, 0, 3000, "W", false,
+          "Mittlere Leistungsaufnahme beim Drucken. Ender 3 V2 mit Heizbett: etwa 100–150 W (mit Steckdosen-Messgerät genau messen)."),
+        D("electricity_price", "Kosten", "Strompreis", &P::electricityPrice, 0, 5, "€/kWh"),
+        D("machine_cost", "Kosten", "Verschleiß", &P::machineCostPerHour, 0, 10, "€/h", false,
+          "Abnutzung und Abschreibung je Druckstunde: Düse, Riemen, Druckbett, Ersatzteile."),
+        D("cost_surcharge", "Kosten", "Aufschlag", &P::costSurchargePercent, 0, 500, "%", false,
+          "Zuschlag auf die Summe, z. B. für Fehldrucke oder als Gewinn beim Verkauf."),
+
         D("bed_x", "Maschine", "Bettbreite (X)", &P::bedX, 50, 1000, "mm", true),
         D("bed_y", "Maschine", "Betttiefe (Y)", &P::bedY, 50, 1000, "mm", true),
         D("max_z", "Maschine", "Maximale Höhe (Z)", &P::maxZ, 50, 1000, "mm", true),

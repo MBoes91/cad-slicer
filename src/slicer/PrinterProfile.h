@@ -71,6 +71,12 @@ struct PrinterProfile {
     double filamentDensity = 1.24;    // g/cm3
     double filamentCostPerKg = 20.0;  // EUR
 
+    // Kosten (Kostenrechnung je Druck und je Teil)
+    double printerWatts = 120.0;      // mittlere Leistungsaufnahme beim Drucken (Ender 3 V2 mit Heizbett ca. 100-150 W)
+    double electricityPrice = 0.30;   // EUR/kWh
+    double machineCostPerHour = 0.10; // Verschleiss und Abschreibung (Duese, Riemen, Druckbett), EUR je Stunde
+    double costSurchargePercent = 0;  // Aufschlag, z. B. fuer Fehldrucke
+
     // Temperatur
     int nozzleTemp = 200;
     int nozzleTempFirstLayer = 205;

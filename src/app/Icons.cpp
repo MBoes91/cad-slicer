@@ -760,6 +760,26 @@ void paint(Icon kind, QPainter& p)
         p.drawLine(QPointF(46, 46), QPointF(52, 49));
         break;
     }
+    case Icon::Cost: {
+        // Filamentrolle mit Euro-Muenze davor
+        p.setPen(QPen(kInk, kPen));
+        p.setBrush(QColor(70, 150, 90));
+        p.drawEllipse(QPointF(26, 28), 20, 20);
+        p.setBrush(QColor(246, 248, 252));
+        p.drawEllipse(QPointF(26, 28), 7, 7);
+        p.setPen(QPen(QColor(150, 210, 165), 1.4));
+        p.setBrush(Qt::NoBrush);
+        p.drawEllipse(QPointF(26, 28), 14, 14);
+        p.drawEllipse(QPointF(26, 28), 11, 11);
+        p.setPen(QPen(kInk, kPen));
+        p.setBrush(QColor(236, 186, 60));
+        p.drawEllipse(QPointF(44, 44), 15, 15);
+        p.setPen(QPen(QColor(150, 100, 10), 2.6, Qt::SolidLine, Qt::RoundCap));
+        p.drawArc(QRectF(37, 36, 16, 16), 50 * 16, 260 * 16);
+        p.drawLine(QPointF(35, 42), QPointF(46, 42));
+        p.drawLine(QPointF(35, 47), QPointF(45, 47));
+        break;
+    }
     case Icon::SheetFace: {
         const Iso s{QPointF(30, 30), 1.0};
         shadow(p, s(14, 14, -4) + QPointF(0, 4), 28, 10);

@@ -10,6 +10,7 @@
 #include "app/CheckPreview.h"
 #include "app/PrinterLink.h"
 #include "slicer/Calibration.h"
+#include "slicer/Cost.h"
 #include "slicer/Settings.h"
 #include "core/PrintPlacement.h"
 #include "core/Thread.h"
@@ -49,6 +50,8 @@
 #include <Prs3d_Drawer.hxx>
 
 #include <QApplication>
+#include <QClipboard>
+#include <QFrame>
 #include <QMouseEvent>
 #include <QSignalBlocker>
 #include <QButtonGroup>
@@ -750,6 +753,165 @@ void MainWindow::cmdMeasure()
         m_doc.setMaterial(mat);
         recordChange();
     }
+}
+
+// --- Kostenrechnung ------------------------------------------------------------------------
+
+void MainWindow::cmdCost()
+{
+    if (!m_slice.ok || m_slice.filamentGrams <= 0) {
+        // Ohne Slicen keine Druckzeit: erst slicen, dann die Rechnung zeigen
+        startSlice([this] { if (m_slice.ok) cmdCost(); });
+        return;
+    }
+    QDialog dlg(this);
+    dlg.setWindowTitle(QString::fromUtf8("Kosten – %1").arg(QString::fromStdString(m_doc.name())));
+    auto* top = new QHBoxLayout(&dlg);
+    auto* form = new QFormLayout;
+    auto box = [&](const QString& label, double v, double mx, int dec, const QString& suffix) {
+        auto* b = new QDoubleSpinBox;
+        b->setRange(0, mx);
+        b->setDecimals(dec);
+        b->setSuffix(suffix);
+        b->setValue(v);
+        form->addRow(label, b);
+        return b;
+    };
+    auto* price = box("Filamentpreis", m_profile.filamentCostPerKg, 1000, 2, QString::fromUtf8(" €/kg"));
+    auto* watts = box("Leistung des Druckers", m_profile.printerWatts, 3000, 0, " W");
+    auto* power = box("Strompreis", m_profile.electricityPrice, 5, 3, QString::fromUtf8(" €/kWh"));
+    auto* wear = box(QString::fromUtf8("Verschleiß"), m_profile.machineCostPerHour, 10, 2, QString::fromUtf8(" €/h"));
+    auto* extra = box("Aufschlag", m_profile.costSurchargePercent, 500, 0, " %");
+    extra->setToolTip(QString::fromUtf8("z. B. für Fehldrucke oder als Gewinn beim Verkauf"));
+    auto* parts = new QSpinBox;
+    parts->setRange(1, 10000);
+    int onPlate = 1;
+    if (const int idx = plateIndex(); idx >= 0 && idx < static_cast<int>(ensurePlates().plates.size()))
+        onPlate = static_cast<int>(m_plates.plates[static_cast<size_t>(idx)].parts.size());
+    else if (importJob())
+        onPlate = static_cast<int>(ensureSplit() ? m_split.parts.size() : 1);
+    parts->setValue(std::max(1, onPlate));
+    parts->setSuffix(QString::fromUtf8(" Stück"));
+    form->addRow("Teile in diesem Druck", parts);
+    auto* hint = new QLabel(QString::fromUtf8("Leistung am besten mit einem Steckdosen-Messgerät ermitteln. "
+                                              "Ender 3 V2 mit Heizbett: etwa 100–150 W."));
+    hint->setWordWrap(true);
+    hint->setStyleSheet("color: gray");
+    form->addRow(hint);
+    top->addLayout(form, 1);
+
+    auto* right = new QVBoxLayout;
+    auto* grid = new QGridLayout;
+    grid->setHorizontalSpacing(14);
+    grid->setVerticalSpacing(6);
+    const QStringList names = {"Druckzeit", "Filament", "Strom", QString::fromUtf8("Verschleiß"), "Aufschlag", "Summe", "Je Teil"};
+    std::vector<QLabel*> calc, amount;
+    for (int r = 0; r < names.size(); ++r) {
+        auto* n = new QLabel(names[r]);
+        auto* c = new QLabel;
+        c->setStyleSheet("color: #556");
+        auto* a = new QLabel;
+        a->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+        if (r >= 5) {
+            n->setStyleSheet(r == 6 ? "font-weight: bold; font-size: 15px;" : "font-weight: bold;");
+            a->setStyleSheet(r == 6 ? "font-weight: bold; font-size: 15px; color: #1f5fa8;" : "font-weight: bold;");
+        }
+        const int row = r >= 5 ? r + 1 : r;
+        grid->addWidget(n, row, 0);
+        grid->addWidget(c, row, 1);
+        grid->addWidget(a, row, 2);
+        calc.push_back(c);
+        amount.push_back(a);
+    }
+    auto* line = new QFrame;
+    line->setFrameShape(QFrame::HLine);
+    line->setFrameShadow(QFrame::Sunken);
+    grid->addWidget(line, 5, 0, 1, 3);
+    right->addLayout(grid);
+    // Anteile als Balken
+    auto* bar = new QLabel;
+    bar->setFixedHeight(16);
+    right->addWidget(bar);
+    auto* legend = new QLabel;
+    legend->setStyleSheet("font-size: 11px; color: #556");
+    right->addWidget(legend);
+    right->addStretch();
+    auto* bb = new QDialogButtonBox(QDialogButtonBox::Close);
+    auto* copy = bb->addButton("Kopieren", QDialogButtonBox::ActionRole);
+    auto* keep = bb->addButton(QString::fromUtf8("Als Standard speichern"), QDialogButtonBox::ActionRole);
+    keep->setToolTip(QString::fromUtf8("Preise und Leistung im Druckprofil speichern"));
+    QObject::connect(bb, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+    right->addWidget(bb);
+    top->addLayout(right, 1);
+
+    auto profile = [&] {
+        fw::PrinterProfile p = m_profile;
+        p.filamentCostPerKg = price->value();
+        p.printerWatts = watts->value();
+        p.electricityPrice = power->value();
+        p.machineCostPerHour = wear->value();
+        p.costSurchargePercent = extra->value();
+        return p;
+    };
+    auto n = [](double v, int d) { return QString::fromStdString(fw::formatNumber(v, d)); };
+    auto eur = [&](double v) { return n(v, 2) + QString::fromUtf8(" €"); };
+    auto refresh = [&] {
+        const fw::PrinterProfile p = profile();
+        const fw::PrintCost c = fw::printCost(m_slice, p, parts->value());
+        const int minutes = static_cast<int>(c.hours * 60.0 + 0.5);
+        amount[0]->setText(QString("%1 h %2 min").arg(minutes / 60).arg(minutes % 60));
+        calc[0]->setText(QString::fromUtf8("%1 Schichten").arg(m_slice.layers.size()));
+        calc[1]->setText(QString::fromUtf8("%1 g × %2 €/kg").arg(n(c.grams, 1), n(p.filamentCostPerKg, 2)));
+        amount[1]->setText(eur(c.filament));
+        calc[2]->setText(QString::fromUtf8("%1 kWh × %2 €/kWh").arg(n(c.kWh, 3), n(p.electricityPrice, 3)));
+        amount[2]->setText(eur(c.energy));
+        calc[3]->setText(QString::fromUtf8("%1 h × %2 €/h").arg(n(c.hours, 2), n(p.machineCostPerHour, 2)));
+        amount[3]->setText(eur(c.machine));
+        calc[4]->setText(QString::fromUtf8("%1 %").arg(n(p.costSurchargePercent, 0)));
+        amount[4]->setText(eur(c.surcharge));
+        calc[5]->setText(QString());
+        amount[5]->setText(eur(c.total));
+        calc[6]->setText(c.parts > 1 ? QString::fromUtf8("%1 Stück").arg(c.parts) : QString::fromUtf8("1 Stück"));
+        amount[6]->setText(eur(c.perPart()));
+        // Balken: Anteile Filament / Strom / Verschleiss / Aufschlag
+        const double total = std::max(1e-9, c.total);
+        const double shares[] = {c.filament / total, c.energy / total, c.machine / total, c.surcharge / total};
+        static const char* colors[] = {"#4f9a63", "#e0a63a", "#6d86b0", "#b07ab0"};
+        QPixmap pm(260, 16);
+        pm.fill(Qt::transparent);
+        QPainter painter(&pm);
+        double x = 0;
+        for (int k = 0; k < 4; ++k) {
+            const double w = shares[k] * pm.width();
+            painter.fillRect(QRectF(x, 0, w, 16), QColor(colors[k]));
+            x += w;
+        }
+        painter.end();
+        bar->setPixmap(pm);
+        legend->setText(QString::fromUtf8("<span style='color:%1'>■</span> Filament %2 %  <span style='color:%3'>■</span> Strom %4 %  "
+                                          "<span style='color:%5'>■</span> Verschleiß %6 %")
+                            .arg(colors[0], n(shares[0] * 100, 0), colors[1], n(shares[1] * 100, 0), colors[2], n(shares[2] * 100, 0)));
+    };
+    refresh();
+    for (QDoubleSpinBox* b : {price, watts, power, wear, extra}) QObject::connect(b, &QDoubleSpinBox::valueChanged, &dlg, refresh);
+    QObject::connect(parts, &QSpinBox::valueChanged, &dlg, refresh);
+    QObject::connect(copy, &QPushButton::clicked, &dlg, [&] {
+        const fw::PrinterProfile p = profile();
+        QApplication::clipboard()->setText(QString::fromStdString(m_doc.name()) + "\n" +
+                                           QString::fromStdString(fw::costReport(fw::printCost(m_slice, p, parts->value()), p)));
+        copy->setText("Kopiert");
+    });
+    QObject::connect(keep, &QPushButton::clicked, &dlg, [&] {
+        const fw::PrinterProfile p = profile();
+        m_profile.filamentCostPerKg = p.filamentCostPerKg;
+        m_profile.printerWatts = p.printerWatts;
+        m_profile.electricityPrice = p.electricityPrice;
+        m_profile.machineCostPerHour = p.machineCostPerHour;
+        m_profile.costSurchargePercent = p.costSurchargePercent;
+        QSettings().setValue("druckprofil", QByteArray::fromStdString(fw::serializeProfile(m_profile)));
+        keep->setText("Gespeichert");
+    });
+    dlg.exec();
 }
 
 // --- Kalibrier-Assistent --------------------------------------------------------------------
@@ -1637,6 +1799,8 @@ void MainWindow::buildRibbon()
     auto* aCalibrate = act("Kalibrieren", Icon::Calibrate, {}, [this] { cmdCalibrate(); });
     aCalibrate->setToolTip(QString::fromUtf8("Kalibrier-Assistent: Temperaturturm, Rückzugstest, Flusstest und E-Schritte – das Ergebnis direkt ins Profil übernehmen"));
     auto* aExitPrint = act("3D-Druck\nbeenden", Icon::Close, {}, [this] { exitPrintEnvironment(); });
+    auto* aCost = act("Kosten", Icon::Cost, {}, [this] { cmdCost(); });
+    aCost->setToolTip(QString::fromUtf8("Kostenrechnung: Filament, Strom und Verschleiß für diesen Druck und je Teil"));
     m_actExitPrint = aExitPrint; m_actSlice = aSlice; m_actSaveGcode = aSave;
 
     auto* aColor = act("Farbwechsel", Icon::ColorChange, {}, [this] { cmdColorChange(); });
@@ -1871,10 +2035,11 @@ void MainWindow::buildRibbon()
     }
     refreshPartCombo();
     m_docActions.push_back(aSplit);
+    m_docActions.push_back(aCost);
     m_docActions.push_back(aSaveAll);
     m_printPage = makeRibbonPage({printerPanel, splitPanel, makePanel("Ausrichten", {aPlace, aLayFlat}),
                                   makePanel("Modifikatoren", {aZone, aEnforce, aBlock}),
-                                  makePanel("Ergebnis", {m_previewAction, aSave}), layerPanel,
+                                  makePanel("Ergebnis", {m_previewAction, aSave, aCost}), layerPanel,
                                   makePanel("Beenden", {aExitPrint})}, true);
     m_ribbon->addTab(m_printPage, "3D-Druck");
 
@@ -4478,7 +4643,7 @@ void MainWindow::sliceFinished()
         .arg(minutes / 60).arg(minutes % 60)
         .arg(m_slice.filamentMm / 1000.0, 0, 'f', 2)
         .arg(m_slice.filamentGrams, 0, 'f', 1)
-        .arg(m_slice.filamentCost, 0, 'f', 2)
+        .arg(fw::printCost(m_slice, m_profile).total, 0, 'f', 2)
         .arg(slowed > 0 ? QString::fromUtf8(" · %1 Schichten wegen Mindestschichtzeit langsamer").arg(slowed) : QString())
         + [this] {
               if (m_slice.colors.empty()) return QString();

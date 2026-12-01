@@ -317,6 +317,7 @@ private:
     QDoubleSpinBox* m_checkHole = nullptr;
     void cmdPrintCheck();
     void cmdCalibrate();
+    void cmdCost();
     QString gcodeBaseName();
     void cmdSaveToSd();
     bool cmdPrinterSetup();

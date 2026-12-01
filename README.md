@@ -65,6 +65,7 @@ Technik: C++17, Qt 6 (Oberfläche), OpenCascade (CAD-Kernel), Clipper (2D-Polygo
 - Automatische Stützen (überall oder nur vom Druckbett) mit Überhangwinkel, Dichte und Abständen
 - Baumstützen (Druckeinstellungen › Stützen › Stützenart: Baum): dünne Äste unter Überhängen, die nach unten zu Stämmen zusammenwachsen und dem Teil ausweichen; Astwinkel, Astspitze und Stammdurchmesser einstellbar
 - Linear/Pressure Advance (Druckeinstellungen › Rückzug): Marlin M900 K oder Klipper SET_PRESSURE_ADVANCE, auch als Höhen-Ereignis; Kalibrierturm unter Prüfen › Kalibrieren › Linear Advance
+- Kostenrechnung (3D-Druck › Kosten): Filament, Strom (Leistung × Strompreis), Verschleiß je Stunde und Aufschlag, Summe und Preis je Teil; Werte im Druckprofil speicherbar
 - Brücken erkennen: Flächen über Luft werden in einem Zug von Auflage zu Auflage gedruckt (Richtung automatisch, eigene Geschwindigkeit, Lüfter und Fluss), in der Vorschau blau
 - Überhänge: Wandabschnitte, die steiler als der eingestellte Winkel (Standard 45°) überstehen, werden langsamer und mit voller Kühlung gedruckt, in der Vorschau gelb
 - Glätten (Ironing): Oberseiten werden mit der heißen Düse und wenig Material (Standard 12 %) in 0,1-mm-Bahnen nachgefahren, wahlweise alle Oberseiten oder nur die oberste Fläche
