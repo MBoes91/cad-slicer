@@ -10,6 +10,7 @@
 
 #include <QElapsedTimer>
 #include <QByteArray>
+#include <QImage>
 #include <QWidget>
 
 #include <functional>
@@ -36,6 +37,8 @@ public:
     const Handle(V3d_View)& view() const { return m_view; }
 
     void fitAll();
+    // Wie fitAll, aber nur auf diesen Bereich (z. B. ohne Boden)
+    void fitTo(const Bnd_Box& box);
     void homeView();
     void setStandardView(V3d_TypeOfOrientation o);
     void redraw();
@@ -56,8 +59,16 @@ public:
     bool sectionActive() const { return !m_section.IsNull() && m_section->IsOn(); }
     // Umgebungsbox aller angezeigten Objekte (ohne ViewCube)
     Bnd_Box sceneBounds() const;
+    // Wird einmal aufgerufen, sobald Viewer und Kontext angelegt sind (beim ersten Anzeigen)
+    std::function<void()> onInitialized;
+    void setViewCubeVisible(bool on);
+    // Laufend neu zeichnen (Pfadverfolgung sammelt so Bild fuer Bild weitere Samples)
+    void setContinuousRedraw(bool on);
     // Isometrisches Vorschaubild (quadratisch, ohne ViewCube) als PNG; leer, wenn die Ansicht fehlt
     QByteArray thumbnailPng(int px = 256);
+    // Bild in eigener Groesse rechnen und dabei frames Durchgaenge sammeln (Pfadverfolgung).
+    // progress(i) == false bricht ab; das bis dahin gesammelte Bild wird geliefert.
+    QImage renderAccumulated(int width, int height, int frames, const std::function<bool(int)>& progress = {});
 
     // Ziehgriffe (z. B. Pfeil der Extrusion): begin entscheidet, ob das gepickte
     // Objekt ein Griff ist; move bekommt Start- und aktuelle Position in Pixeln.
@@ -100,6 +111,8 @@ private:
     Aspect_VKeyMouse mapButtons(Qt::MouseButtons b) const;
     Aspect_VKeyFlags mapFlags(Qt::MouseButtons b, Qt::KeyboardModifiers m) const;
     Handle(Graphic3d_Camera) snapshot() const;
+    bool m_continuous = false;
+    Bnd_Box m_fitBox;
     void remember(const Handle(Graphic3d_Camera)& cam);
     void rememberCurrent();
 

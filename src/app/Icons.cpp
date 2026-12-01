@@ -845,6 +845,26 @@ void paint(Icon kind, QPainter& p)
         }
         break;
     }
+    case Icon::Render: {
+        // Glaenzende Kugel mit Glanzpunkt und weichem Schatten, Licht oben links
+        QRadialGradient sh(QPointF(36, 54), 22);
+        sh.setColorAt(0, QColor(60, 66, 80, 150));
+        sh.setColorAt(1, QColor(60, 66, 80, 0));
+        p.setPen(Qt::NoPen);
+        p.setBrush(sh);
+        p.drawEllipse(QRectF(14, 46, 44, 14));
+        QRadialGradient g(QPointF(28, 26), 26, QPointF(24, 22));
+        g.setColorAt(0, QColor(255, 236, 200));
+        g.setColorAt(0.25, QColor(240, 150, 60));
+        g.setColorAt(1, QColor(150, 70, 20));
+        p.setBrush(g);
+        p.setPen(QPen(QColor(120, 60, 20), 1.2));
+        p.drawEllipse(QRectF(16, 14, 36, 36));
+        p.setPen(QPen(QColor(236, 180, 40), 2.4, Qt::SolidLine, Qt::RoundCap));
+        p.setBrush(QColor(255, 214, 80));
+        p.drawEllipse(QRectF(4, 4, 9, 9));
+        break;
+    }
     case Icon::Spring: {
         // Schraubenfeder in Seitenansicht mit Endringen
         p.setPen(QPen(QColor(110, 122, 140), 3.2, Qt::SolidLine, Qt::RoundCap));

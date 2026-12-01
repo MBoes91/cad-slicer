@@ -189,6 +189,26 @@ void OcctView::initViewer()
     m_ctx->Display(m_cube, false);
 
     homeView();
+    if (onInitialized) onInitialized();
+}
+
+void OcctView::setViewCubeVisible(bool on)
+{
+    if (m_ctx.IsNull() || m_cube.IsNull()) return;
+    if (on) {
+        m_ctx->Display(m_cube, false);
+        m_view->TriedronDisplay(Aspect_TOTP_LEFT_LOWER, Quantity_NOC_GRAY20, 0.08, V3d_ZBUFFER);
+    } else {
+        m_ctx->Erase(m_cube, false);
+        m_view->TriedronErase();
+    }
+    redraw();
+}
+
+void OcctView::setContinuousRedraw(bool on)
+{
+    m_continuous = on;
+    if (on) update();
 }
 
 void OcctView::showEvent(QShowEvent* e)
@@ -208,9 +228,12 @@ void OcctView::paintEvent(QPaintEvent*)
     }
     if (m_fitPending) {
         m_fitPending = false;
-        m_view->FitAll(0.15, false);
+        if (m_fitBox.IsVoid()) m_view->FitAll(0.15, false);
+        else m_view->FitAll(m_fitBox, 0.15, false);
+        m_fitBox.SetVoid();
         m_view->Invalidate();
     }
+    if (m_continuous) m_view->Invalidate(); // Pfadverfolgung: jedes Bild bringt weitere Samples
     FlushViewEvents(m_ctx, m_view, true);
 }
 
@@ -225,7 +248,7 @@ void OcctView::resizeEvent(QResizeEvent*)
 void OcctView::handleViewRedraw(const Handle(AIS_InteractiveContext)& ctx, const Handle(V3d_View)& view)
 {
     AIS_ViewController::handleViewRedraw(ctx, view);
-    if (toAskNextFrame()) update(); // Animation (z. B. ViewCube) weiterlaufen lassen
+    if (toAskNextFrame() || m_continuous) update(); // Animation (z. B. ViewCube) bzw. Pfadverfolgung weiterlaufen lassen
 }
 
 void OcctView::redraw()
@@ -240,6 +263,15 @@ void OcctView::fitAll()
 {
     // Erst beim naechsten Zeichnen ausfuehren, wenn die Fenstergroesse sicher stimmt
     if (!m_view.IsNull()) rememberCurrent();
+    m_fitBox.SetVoid();
+    m_fitPending = true;
+    update();
+}
+
+void OcctView::fitTo(const Bnd_Box& box)
+{
+    if (!m_view.IsNull()) rememberCurrent();
+    m_fitBox = box;
     m_fitPending = true;
     update();
 }
@@ -367,6 +399,40 @@ QByteArray OcctView::thumbnailPng(int px)
     buf.open(QIODevice::WriteOnly);
     img.save(&buf, "PNG");
     return png;
+}
+
+QImage OcctView::renderAccumulated(int width, int height, int frames, const std::function<bool(int)>& progress)
+{
+    if (m_view.IsNull() || width <= 0 || height <= 0) return {};
+    // Wie V3d_View::ToPixMap, aber mit einem Framebuffer fuer alle Durchgaenge: nur so
+    // summiert die Pfadverfolgung die Samples (ToPixMap faengt jedes Mal von vorn an).
+    const Handle(Graphic3d_CView)& cv = m_view->View();
+    Handle(Standard_Transient) prevFbo = cv->FBO();
+    Handle(Standard_Transient) fbo = cv->FBOCreate(width, height);
+    if (fbo.IsNull()) return {};
+    const Handle(Graphic3d_Camera) saved = snapshot();
+    const bool continuous = m_continuous;
+    m_continuous = false;
+    m_view->Camera()->SetAspect(static_cast<double>(width) / height);
+    cv->SetFBO(fbo);
+    for (int i = 0; i < frames; ++i) {
+        m_view->Redraw();
+        if (progress && !progress(i + 1)) break;
+    }
+    Image_AlienPixMap pm;
+    const bool ok = pm.InitZero(Image_Format_RGB, width, height) && cv->BufferDump(pm, Graphic3d_BT_RGB);
+    cv->SetFBO(prevFbo);
+    cv->FBORelease(fbo);
+    m_view->Camera()->Copy(saved);
+    m_view->MustBeResized();
+    m_continuous = continuous;
+    redraw();
+    if (!ok) return {};
+    const bool bgr = pm.Format() == Image_Format_BGR;
+    QImage img(width, height, bgr ? QImage::Format_BGR888 : QImage::Format_RGB888);
+    for (int y = 0; y < height; ++y)
+        memcpy(img.scanLine(y), pm.Row(static_cast<Standard_Size>(y)), static_cast<size_t>(width) * 3);
+    return img;
 }
 
 void OcctView::remember(const Handle(Graphic3d_Camera)& cam)

@@ -115,7 +115,8 @@ if(FORMWERK_BUILD_APP)
     src/app/SketchCanvas.cpp
     src/app/PropertyPanel.cpp
     src/app/MarkingMenu.cpp
-    src/app/Updater.cpp)
+    src/app/Updater.cpp
+    src/app/RenderDialog.cpp)
   if(WIN32)
     # Programmsymbol und Versionsangaben
     configure_file(packaging/formwerk.rc.in ${CMAKE_CURRENT_BINARY_DIR}/formwerk.rc @ONLY)

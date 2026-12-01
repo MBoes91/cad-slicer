@@ -5,6 +5,7 @@
 #include "app/OcctView.h"
 #include "core/Thumbnail.h"
 #include "app/Updater.h"
+#include "app/RenderDialog.h"
 #include "app/PropertyPanel.h"
 #include "app/MarkingMenu.h"
 #include "app/SketchCanvas.h"
@@ -3110,6 +3111,9 @@ void MainWindow::buildRibbon()
     connect(aPersp, &QAction::toggled, this, [this](bool on) { m_view->setPerspective(on); });
     auto* aSpaceMouse = act("SpaceMouse", Icon::SpaceMouse, {}, [this] { cmdSpaceMouse(); });
     aSpaceMouse->setToolTip(QString::fromUtf8("3Dconnexion SpaceMouse: Empfindlichkeit, Achsen und Tasten einstellen, Gerät prüfen"));
+    auto* aRender = act("Rendern", Icon::Render, {}, [this] { cmdRender(); });
+    aRender->setToolTip(QString::fromUtf8("Fotorealistisches Bild mit Pfadverfolgung: Material (PLA, PETG, Metall), Licht, Boden mit Schatten; als PNG speichern"));
+    m_docActions.push_back(aRender);
     auto* aSection = m_actSection = act("Schnitt-\nansicht", Icon::Section, QKeySequence("Ctrl+Shift+S"), [] {});
     aSection->setCheckable(true);
     aSection->setToolTip(QString::fromUtf8("Schnittansicht: Modell an einer Ebene aufschneiden, um Innenleben und Wandstärken zu sehen"));
@@ -3431,6 +3435,7 @@ void MainWindow::buildRibbon()
                                      makePanel("Navigieren", {aPan, aZoom, aOrbit, aFit, aPrev, aHome}),
                                      makePanel("Ansichten", {aTop, aFront, aRight}),
                                      makePanel("Schnitt", {aSection}),
+                                     makePanel("Bild", {aRender}),
                                      makePanel("3D-Maus", {aSpaceMouse})}),
                      "Ansicht");
     m_ribbon->addTab(makeRibbonPage({makePanel("Fertigung", {aPrintEnv})}), "Umgebungen");
@@ -8497,4 +8502,18 @@ void MainWindow::displayWorkFeatures()
             m_workAis.push_back(a);
         }
     }
+}
+
+// --- Fotorealistisches Rendern -------------------------------------------------------
+
+void MainWindow::cmdRender()
+{
+    if (m_doc.body().IsNull()) {
+        QMessageBox::information(this, "Rendern", QString::fromUtf8("Es gibt noch keinen Körper zum Rendern."));
+        return;
+    }
+    QSettings s;
+    const QColor color(s.value("rendern/farbe", "#e8772e").toString());
+    RenderDialog dlg(m_doc.body(), color, m_view->view()->Camera(), this);
+    dlg.exec();
 }
