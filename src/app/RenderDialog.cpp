@@ -37,6 +37,7 @@
 #include <QVBoxLayout>
 
 #include <cmath>
+#include <vector>
 #include <cstring>
 
 namespace {
@@ -266,11 +267,11 @@ void RenderDialog::applyEnvironment()
 
     // Licht: Hauptlicht mit weichem Schatten aus der gewaehlten Richtung, dazu schwaches Fuelllicht
     const Handle(V3d_Viewer)& viewer = v->Viewer();
-    V3d_ListOfLight old;
-    for (V3d_ListOfLightIterator it(viewer->DefinedLightIterator()); it.More(); it.Next()) old.Append(it.Value());
-    for (V3d_ListOfLight::Iterator it(old); it.More(); it.Next()) {
-        viewer->SetLightOff(it.Value());
-        viewer->DelLight(it.Value());
+    std::vector<Handle(V3d_Light)> old;
+    for (auto it = viewer->DefinedLightIterator(); it.More(); it.Next()) old.push_back(it.Value());
+    for (const Handle(V3d_Light)& l : old) {
+        viewer->SetLightOff(l);
+        viewer->DelLight(l);
     }
     // Bei der Pfadverfolgung wirkt das Umgebungslicht wie ein gleichmaessig leuchtender Himmel.
     // Ein weiches Richtungslicht ist eine leuchtende Scheibe: Leuchtdichte so skalieren,
