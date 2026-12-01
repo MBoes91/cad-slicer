@@ -14,6 +14,8 @@ class QDockWidget;
 class QDoubleSpinBox;
 class QButtonGroup;
 class QLabel;
+class QSlider;
+class QAction;
 class QTreeWidget;
 class QTreeWidgetItem;
 
@@ -57,6 +59,10 @@ private:
     void cmdInterference();
     void cmdExport();
     void cmdEditOffset(int ci);
+    void setExplode(bool on);
+    void cmdExplodeDrawing();
+    void cmdDrive(int mi);
+    int selectedConstraint() const;
 
     // Abhaengigkeit anlegen
     void beginMate();
@@ -91,4 +97,12 @@ private:
     QDoubleSpinBox* m_mateOffset = nullptr;
     QCheckBox* m_mateFlip = nullptr;
     QLabel* m_mateInfo = nullptr;
+
+    // Explosionsansicht
+    bool m_explode = false;
+    double m_explodeT = 1.0;
+    QAction* m_explodeAct = nullptr;
+    QDockWidget* m_explodeDock = nullptr;
+    QSlider* m_explodeSlider = nullptr;
+    gp_Vec m_dragExplode;
 };

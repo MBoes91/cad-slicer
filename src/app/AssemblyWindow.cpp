@@ -1,6 +1,7 @@
 #include "app/AssemblyWindow.h"
 
 #include "app/Icons.h"
+#include "app/DrawingView.h"
 #include "app/OcctView.h"
 #include "app/PartLibrary.h"
 #include "core/StandardParts.h"
@@ -20,6 +21,10 @@
 #include <TopExp_Explorer.hxx>
 #include <TopoDS.hxx>
 
+#include <QSlider>
+#include <QComboBox>
+#include <QThread>
+#include <QSignalBlocker>
 #include <QApplication>
 #include <QButtonGroup>
 #include <QCheckBox>
@@ -131,6 +136,15 @@ void AssemblyWindow::buildUi()
         [this] { if (m_selected >= 0) cmdMove(m_selected); else statusBar()->showMessage(QString::fromUtf8("Zuerst ein Bauteil anklicken"), 4000); });
     act(Icon::Ground, "Fixieren", QString::fromUtf8("Gewähltes Bauteil fixieren bzw. lösen"), {},
         [this] { if (m_selected >= 0) cmdToggleGround(m_selected); });
+    act(Icon::Drive, "Bewegen", QString::fromUtf8("Gelenk bewegen: gewählte Abhängigkeit schieben oder drehen, mit Grenzen und Kollisionsprüfung"), {},
+        [this] {
+            const int mi = selectedConstraint();
+            if (mi >= 0) cmdDrive(mi);
+            else statusBar()->showMessage(QString::fromUtf8("Zuerst im Browser eine Abhängigkeit anklicken (z. B. Einfügen für ein Drehgelenk)."), 6000);
+        });
+    m_explodeAct = act(Icon::Explode, "Explosion", QString::fromUtf8("Explosionsansicht: Bauteile auseinanderziehen, animieren, als Zeichnung ausgeben"), QKeySequence("E"),
+                       [this] { setExplode(m_explodeAct->isChecked()); });
+    m_explodeAct->setCheckable(true);
     tb->addSeparator();
     act(Icon::PrintCheck, QString::fromUtf8("Kollision"), QString::fromUtf8("Bauteile auf Überschneidungen prüfen"), {},
         [this] { cmdInterference(); });
@@ -241,6 +255,83 @@ void AssemblyWindow::buildUi()
     connect(m_mateOffset, &QDoubleSpinBox::valueChanged, this, [this](double d) { m_draft.offset = d; previewMate(); });
     connect(m_mateFlip, &QCheckBox::toggled, this, [this](bool on) { m_draft.flip = on; previewMate(); });
 
+    // Explosionsansicht: Eigenschaftenfeld rechts
+    m_explodeDock = new QDockWidget("Explosionsansicht", this);
+    m_explodeDock->setFeatures(QDockWidget::NoDockWidgetFeatures);
+    {
+        auto* ew = new QWidget;
+        auto* ev = new QVBoxLayout(ew);
+        auto* ef = new QFormLayout;
+        m_explodeSlider = new QSlider(Qt::Horizontal);
+        m_explodeSlider->setRange(0, 100);
+        m_explodeSlider->setValue(100);
+        ef->addRow(QString::fromUtf8("Ausmaß"), m_explodeSlider);
+        auto* spread = new QDoubleSpinBox;
+        spread->setRange(0, 10);
+        spread->setSingleStep(0.1);
+        spread->setDecimals(2);
+        spread->setValue(m_asm.explodeSpread);
+        spread->setToolTip(QString::fromUtf8("Faktor für den Abstand: automatisch = Bauteilgröße + 5 mm, radial = Abstand vom Mittelpunkt"));
+        ef->addRow("Abstand", spread);
+        auto* mode = new QComboBox;
+        mode->addItems({QString::fromUtf8("Automatisch (nach Abhängigkeiten)"), QString::fromUtf8("Radial (vom Mittelpunkt)"),
+                        QString::fromUtf8("Nur Z (übereinander)"), "Nur X", "Nur Y"});
+        ef->addRow("Richtung", mode);
+        ev->addLayout(ef);
+        auto* hint = new QLabel(QString::fromUtf8("Bauteile mit der Maus ziehen, um sie von Hand weiter zu verschieben."));
+        hint->setWordWrap(true);
+        ev->addWidget(hint);
+        auto* row = new QHBoxLayout;
+        auto* play = new QPushButton("Abspielen");
+        auto* reset = new QPushButton(QString::fromUtf8("Von Hand zurücksetzen"));
+        row->addWidget(play);
+        row->addWidget(reset);
+        ev->addLayout(row);
+        auto* drawing = new QPushButton(QString::fromUtf8("Zeichnung (PDF) …"));
+        ev->addWidget(drawing);
+        auto* exportBtn = new QPushButton(QString::fromUtf8("Als STEP exportieren …"));
+        ev->addWidget(exportBtn);
+        auto* close = new QPushButton(QString::fromUtf8("Beenden"));
+        ev->addWidget(close);
+        ev->addStretch();
+        m_explodeDock->setWidget(ew);
+        connect(m_explodeSlider, &QSlider::valueChanged, this, [this](int v) { m_explodeT = v / 100.0; displayComponents(); });
+        connect(spread, &QDoubleSpinBox::valueChanged, this, [this](double v) { m_asm.explodeSpread = v; setModified(); displayComponents(); });
+        connect(mode, &QComboBox::currentIndexChanged, this, [this](int i) { m_asm.explodeMode = i; setModified(); displayComponents(); });
+        auto* timer = new QTimer(this);
+        timer->setInterval(30);
+        connect(timer, &QTimer::timeout, this, [this, timer] {
+            const int v = m_explodeSlider->value() + 2;
+            m_explodeSlider->setValue(std::min(100, v));
+            if (v >= 100) timer->stop();
+        });
+        connect(play, &QPushButton::clicked, this, [this, timer] { m_explodeSlider->setValue(0); timer->start(); });
+        connect(reset, &QPushButton::clicked, this, [this] {
+            for (auto& c : m_asm.components) c.explode = gp_Vec();
+            setModified();
+            displayComponents();
+        });
+        connect(drawing, &QPushButton::clicked, this, [this] { cmdExplodeDrawing(); });
+        connect(exportBtn, &QPushButton::clicked, this, [this] {
+            const TopoDS_Shape sh = m_asm.explodedCompound(m_explodeT);
+            if (sh.IsNull()) return;
+            const QString path = QFileDialog::getSaveFileName(this, "Explosionsansicht exportieren",
+                                                              fromStd(m_asm.name) + "-explosion.step", "STEP-Dateien (*.step *.stp)");
+            if (!path.isEmpty() && !fw::exportStep(sh, QFile::encodeName(path).toStdString()))
+                QMessageBox::warning(this, "Exportieren", "Die Datei konnte nicht geschrieben werden.");
+        });
+        connect(close, &QPushButton::clicked, this, [this] { m_explodeAct->setChecked(false); setExplode(false); });
+        addDockWidget(Qt::RightDockWidgetArea, m_explodeDock);
+        m_explodeDock->hide();
+        // Werte nach dem Laden einer Datei uebernehmen
+        connect(m_explodeDock, &QDockWidget::visibilityChanged, this, [this, spread, mode](bool vis) {
+            if (!vis) return;
+            const QSignalBlocker b1(spread), b2(mode);
+            spread->setValue(m_asm.explodeSpread);
+            mode->setCurrentIndex(m_asm.explodeMode);
+        });
+    }
+
     statusBar()->showMessage(QString::fromUtf8("Platzieren (P) setzt Bauteile ein, Abhängigkeit (C) verbindet sie. "
                                                "Bauteile lassen sich mit der linken Maustaste ziehen."));
 
@@ -333,6 +424,7 @@ void AssemblyWindow::refreshBrowser()
     for (size_t i = 0; i < m_asm.constraints.size(); ++i) {
         const auto& c = m_asm.constraints[i];
         QString text = fromStd(c.name);
+        if (c.drive) text += c.motion == fw::AssemblyConstraint::Motion::Rotate ? QString::fromUtf8(" ⟳") : QString::fromUtf8(" ⇄");
         if (std::abs(c.offset) > 1e-9) text += QString(" (%1 mm)").arg(QLocale().toString(c.offset, 'g', 6));
         auto* it = new QTreeWidgetItem(folder, {text});
         it->setIcon(0, makeIcon(Icon::Mate));
@@ -368,7 +460,7 @@ void AssemblyWindow::displayComponents()
         const bool clash = std::find(m_clashes.begin(), m_clashes.end(), static_cast<int>(i)) != m_clashes.end();
         a->SetColor(clash ? Quantity_Color(0.86, 0.18, 0.15, Quantity_TOC_RGB) : paletteColor(static_cast<int>(i)));
         ctx->Display(a, AIS_Shaded, 0, false);
-        ctx->SetLocation(a, TopLoc_Location(c.trsf));
+        ctx->SetLocation(a, TopLoc_Location(m_explode ? m_asm.explodedTrsf(i, m_explodeT) : c.trsf));
         m_ais.push_back(a);
     }
     setPickModes();
@@ -413,6 +505,13 @@ bool AssemblyWindow::onPick(const Handle(AIS_InteractiveObject)& o)
     for (size_t i = 0; i < m_ais.size(); ++i)
         if (!m_ais[i].IsNull() && m_ais[i] == o) idx = static_cast<int>(i);
     if (idx < 0) return false;
+    if (m_explode) {
+        selectComponent(idx);
+        m_dragIdx = idx;
+        m_dragExplode = m_asm.components[static_cast<size_t>(idx)].explode;
+        m_dragMoved = false;
+        return true;
+    }
     if (!m_mating) {
         selectComponent(idx);
         m_dragIdx = m_asm.components[static_cast<size_t>(idx)].grounded ? -1 : idx;
@@ -471,6 +570,15 @@ void AssemblyWindow::onDrag(const QPointF& start, const QPointF& now)
     const gp_Dir right = cam->Direction().Crossed(up);
     const gp_Vec d = gp_Vec(right) * ((now.x() - start.x()) * scale) - gp_Vec(up) * ((now.y() - start.y()) * scale);
     if (d.Magnitude() > 1e-9) m_dragMoved = true;
+    if (m_explode) {
+        auto& c = m_asm.components[static_cast<size_t>(m_dragIdx)];
+        c.explode = m_dragExplode + d / std::max(0.05, m_explodeT);
+        if (m_dragIdx < static_cast<int>(m_ais.size()) && !m_ais[static_cast<size_t>(m_dragIdx)].IsNull())
+            m_view->context()->SetLocation(m_ais[static_cast<size_t>(m_dragIdx)],
+                                           TopLoc_Location(m_asm.explodedTrsf(static_cast<size_t>(m_dragIdx), m_explodeT)));
+        m_view->redraw();
+        return;
+    }
     gp_Trsf t;
     t.SetTranslation(d);
     auto& c = m_asm.components[static_cast<size_t>(m_dragIdx)];
@@ -484,6 +592,10 @@ void AssemblyWindow::onDragEnd()
 {
     if (m_dragIdx < 0 || !m_dragMoved) { m_dragIdx = -1; return; }
     m_dragIdx = -1;
+    if (m_explode) {
+        setModified();
+        return;
+    }
     std::string err;
     m_asm.solve(&err);   // Abhaengigkeiten ziehen das Bauteil zurueck
     setModified();
@@ -520,6 +632,10 @@ void AssemblyWindow::previewMate()
 
 void AssemblyWindow::cmdConstraint()
 {
+    if (m_explode) {
+        statusBar()->showMessage(QString::fromUtf8("In der Explosionsansicht keine Abhängigkeiten – zuerst Explosion beenden."), 5000);
+        return;
+    }
     if (m_asm.components.size() < 2) {
         QMessageBox::information(this, QString::fromUtf8("Abhängigkeit"), QString::fromUtf8("Zuerst mindestens zwei Bauteile platzieren."));
         return;
@@ -860,6 +976,173 @@ void AssemblyWindow::cmdEditOffset(int ci)
     refresh();
 }
 
+int AssemblyWindow::selectedConstraint() const
+{
+    for (QTreeWidgetItem* it : m_tree->selectedItems()) {
+        const int mi = mateIndex(it, 2);
+        if (mi >= 0) return mi;
+    }
+    return -1;
+}
+
+void AssemblyWindow::setExplode(bool on)
+{
+    if (on && m_mating) endMate(false);
+    m_explode = on;
+    if (m_explodeAct) m_explodeAct->setChecked(on);
+    m_explodeDock->setVisible(on);
+    m_explodeT = m_explodeSlider->value() / 100.0;
+    displayComponents();
+    m_view->fitAll();
+}
+
+void AssemblyWindow::cmdExplodeDrawing()
+{
+    const TopoDS_Shape sh = m_asm.explodedCompound(m_explodeT);
+    if (sh.IsNull()) return;
+    double mass = 0;
+    DrawingDialog dlg(sh, fromStd(m_asm.name) + QString::fromUtf8(" – Explosion"), QString(), mass, this);
+    dlg.exec();
+}
+
+void AssemblyWindow::cmdDrive(int mi)
+{
+    if (mi < 0 || mi >= static_cast<int>(m_asm.constraints.size())) return;
+    if (m_explode) setExplode(false);
+    auto& c = m_asm.constraints[static_cast<size_t>(mi)];
+    std::vector<gp_Trsf> base;
+    for (const auto& comp : m_asm.components) base.push_back(comp.trsf);
+    const double baseOffset = c.offset;
+    const auto saved = c;
+
+    QDialog dlg(this);
+    dlg.setWindowTitle(QString::fromUtf8("Bewegen  ›  %1").arg(fromStd(c.name)));
+    auto* form = new QFormLayout(&dlg);
+    auto* kind = new QComboBox;
+    kind->addItems({QString::fromUtf8("Schieben (Abstand)"), QString::fromUtf8("Drehen (um Achse)")});
+    kind->setCurrentIndex(c.drive ? static_cast<int>(c.motion) : (c.type == fw::MateType::Insert ? 1 : 0));
+    form->addRow("Bewegung", kind);
+    auto* lo = new QDoubleSpinBox;
+    auto* hi = new QDoubleSpinBox;
+    for (auto* sb : {lo, hi}) {
+        sb->setRange(-100000, 100000);
+        sb->setDecimals(2);
+    }
+    form->addRow("Von", lo);
+    form->addRow("Bis", hi);
+    auto* pos = new QSlider(Qt::Horizontal);
+    pos->setRange(0, 1000);
+    form->addRow("Lage", pos);
+    auto* value = new QLabel;
+    form->addRow("", value);
+    auto* collide = new QCheckBox(QString::fromUtf8("Bei Kollision anhalten"));
+    collide->setChecked(true);
+    form->addRow(collide);
+    auto* keep = new QCheckBox(QString::fromUtf8("Als Gelenk speichern (Bewegungsbereich merken)"));
+    keep->setChecked(c.drive);
+    form->addRow(keep);
+    auto* status = new QLabel;
+    status->setWordWrap(true);
+    form->addRow(status);
+    auto* row = new QHBoxLayout;
+    auto* play = new QPushButton("Abspielen");
+    auto* back = new QPushButton(QString::fromUtf8("Hin und zurück"));
+    auto* close = new QPushButton(QString::fromUtf8("Schließen"));
+    row->addWidget(play);
+    row->addWidget(back);
+    row->addStretch();
+    row->addWidget(close);
+    form->addRow(row);
+
+    auto setRange = [&](bool initial) {
+        const bool rot = kind->currentIndex() == 1;
+        for (auto* sb : {lo, hi}) sb->setSuffix(rot ? QString::fromUtf8(" °") : " mm");
+        if (initial && c.drive && static_cast<int>(c.motion) == kind->currentIndex()) {
+            lo->setValue(c.lo);
+            hi->setValue(c.hi);
+        } else if (rot) {
+            lo->setValue(0);
+            hi->setValue(360);
+        } else {
+            lo->setValue(baseOffset);
+            hi->setValue(baseOffset + 20);
+        }
+    };
+    setRange(true);
+    int clashAt = -1;
+    auto apply = [&](int step) -> bool {
+        const double t = step / 1000.0;
+        const double v = lo->value() + (hi->value() - lo->value()) * t;
+        c.motion = kind->currentIndex() == 1 ? fw::AssemblyConstraint::Motion::Rotate : fw::AssemblyConstraint::Motion::Slide;
+        c.offset = baseOffset;
+        std::string err;
+        // Drehen: Winkel relativ zur Ausgangslage
+        const int mover = m_asm.driveTo(static_cast<size_t>(mi), v, base, &err);
+        const QLocale de(QLocale::German);
+        value->setText(de.toString(v, 'f', 2) + (c.motion == fw::AssemblyConstraint::Motion::Rotate ? QString::fromUtf8(" °") : " mm"));
+        if (mover < 0) {
+            status->setText(QString::fromUtf8("<span style='color:#b02020'>Nicht möglich: %1</span>").arg(fromStd(err)));
+            return false;
+        }
+        m_clashes.clear();
+        if (collide->isChecked()) {
+            for (size_t j = 0; j < m_asm.components.size(); ++j) {
+                if (static_cast<int>(j) == mover) continue;
+                const double vol = m_asm.clashVolume(static_cast<size_t>(mover), j);
+                if (vol > 0.05) {
+                    m_clashes = {mover, static_cast<int>(j)};
+                    status->setText(QString::fromUtf8("<span style='color:#b02020'>Kollision bei %1 mit %2 (%3 mm³)</span>")
+                                        .arg(value->text(), fromStd(m_asm.components[j].name), de.toString(vol, 'f', 1)));
+                    displayComponents();
+                    return false;
+                }
+            }
+        }
+        status->setText(QString::fromUtf8("Frei beweglich"));
+        displayComponents();
+        return true;
+    };
+    connect(kind, &QComboBox::currentIndexChanged, &dlg, [&] { setRange(false); apply(pos->value()); });
+    connect(pos, &QSlider::valueChanged, &dlg, [&](int v) { apply(v); });
+    auto run = [&](bool both) {
+        clashAt = -1;
+        const int steps = 120;
+        for (int pass = 0; pass < (both ? 2 : 1); ++pass)
+            for (int k = 0; k <= steps; ++k) {
+                const int step = pass == 0 ? k * 1000 / steps : 1000 - k * 1000 / steps;
+                const QSignalBlocker b(pos);
+                pos->setValue(step);
+                if (!apply(step)) { clashAt = step; return; }
+                m_view->redraw();
+                QApplication::processEvents();
+                QThread::msleep(12);
+                if (!dlg.isVisible()) return;
+            }
+    };
+    connect(play, &QPushButton::clicked, &dlg, [&] { run(false); });
+    connect(back, &QPushButton::clicked, &dlg, [&] { run(true); });
+    connect(close, &QPushButton::clicked, &dlg, &QDialog::accept);
+    apply(0);
+    dlg.exec();
+
+    // Bewegung ist nur Vorschau: Ausgangslage wiederherstellen
+    const bool store = keep->isChecked();
+    const auto motion = kind->currentIndex() == 1 ? fw::AssemblyConstraint::Motion::Rotate : fw::AssemblyConstraint::Motion::Slide;
+    c = saved;
+    for (size_t i = 0; i < base.size() && i < m_asm.components.size(); ++i) m_asm.components[i].trsf = base[i];
+    m_clashes.clear();
+    if (store) {
+        c.drive = true;
+        c.motion = motion;
+        c.lo = lo->value();
+        c.hi = hi->value();
+    } else {
+        c.drive = false;
+    }
+    if (store != saved.drive || c.lo != saved.lo || c.hi != saved.hi || c.motion != saved.motion) setModified();
+    refresh();
+}
+
 void AssemblyWindow::showTreeMenu(const QPoint& pos)
 {
     QTreeWidgetItem* it = m_tree->itemAt(pos);
@@ -880,6 +1163,7 @@ void AssemblyWindow::showTreeMenu(const QPoint& pos)
     } else if (mi >= 0) {
         auto& c = m_asm.constraints[static_cast<size_t>(mi)];
         menu.addAction(QString::fromUtf8("Abstand bearbeiten …"), this, [this, mi] { cmdEditOffset(mi); });
+        menu.addAction(makeIcon(Icon::Drive), QString::fromUtf8("Bewegen (Gelenk) …"), this, [this, mi] { cmdDrive(mi); });
         menu.addAction(QString::fromUtf8("Richtung umkehren"), this, [this, mi] {
             auto& k = m_asm.constraints[static_cast<size_t>(mi)];
             k.flip = !k.flip;

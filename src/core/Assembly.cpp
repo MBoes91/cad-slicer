@@ -1,4 +1,9 @@
 #include "core/Assembly.h"
+#include <GProp_GProps.hxx>
+#include <BRepGProp.hxx>
+#include <BRepAlgoAPI_Common.hxx>
+#include <Bnd_Box.hxx>
+#include <BRepBndLib.hxx>
 
 #include "core/ImportFeature.h"
 #include "core/ModifyFeatures.h"
@@ -590,6 +595,195 @@ TopoDS_Shape Assembly::compound() const
     return any ? TopoDS_Shape(comp) : TopoDS_Shape();
 }
 
+namespace {
+gp_Pnt boxCenter(const Bnd_Box& b)
+{
+    double x0, y0, z0, x1, y1, z1;
+    b.Get(x0, y0, z0, x1, y1, z1);
+    return gp_Pnt((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2);
+}
+
+// Aussennormale der ebenen Flaeche, an der eine Kreiskante liegt (Bauteil-Koordinaten)
+bool edgeFaceNormal(const TopoDS_Shape& shape, const gp_Pnt& lp, gp_Dir& out)
+{
+    const TopoDS_Edge e = nearestEdge(shape, lp);
+    if (e.IsNull()) return false;
+    TopTools_IndexedDataMapOfShapeListOfShape anc;
+    TopExp::MapShapesAndAncestors(shape, TopAbs_EDGE, TopAbs_FACE, anc);
+    const int idx = anc.FindIndex(e);
+    if (idx == 0) return false;
+    for (const TopoDS_Shape& f : anc(idx)) {
+        BRepAdaptor_Surface su(TopoDS::Face(f));
+        if (su.GetType() != GeomAbs_Plane) continue;
+        out = su.Plane().Axis().Direction();
+        if (f.Orientation() == TopAbs_REVERSED) out.Reverse();
+        return true;
+    }
+    return false;
+}
+
+// Ausdehnung einer Box entlang einer Richtung
+double extentAlong(const Bnd_Box& b, const gp_Dir& d)
+{
+    double x0, y0, z0, x1, y1, z1;
+    b.Get(x0, y0, z0, x1, y1, z1);
+    return std::abs(d.X()) * (x1 - x0) + std::abs(d.Y()) * (y1 - y0) + std::abs(d.Z()) * (z1 - z0);
+}
+} // namespace
+
+std::vector<gp_Vec> Assembly::autoExplode() const
+{
+    const size_t n = components.size();
+    std::vector<gp_Vec> off(n);
+    std::vector<Bnd_Box> box(n);
+    Bnd_Box all;
+    for (size_t i = 0; i < n; ++i)
+        if (!components[i].shape.IsNull()) {
+            BRepBndLib::Add(components[i].placed(), box[i]);
+            all.Add(box[i]);
+        }
+    if (all.IsVoid()) return off;
+    const gp_Pnt mid = boxCenter(all);
+    if (explodeMode != 0) {
+        for (size_t i = 0; i < n; ++i) {
+            if (box[i].IsVoid()) continue;
+            gp_Vec v(mid, boxCenter(box[i]));
+            if (explodeMode == 2) v = gp_Vec(0, 0, v.Z());
+            else if (explodeMode == 3) v = gp_Vec(v.X(), 0, 0);
+            else if (explodeMode == 4) v = gp_Vec(0, v.Y(), 0);
+            off[i] = v * explodeSpread;
+        }
+        return off;
+    }
+    // Automatisch: entlang der Abhaengigkeiten vom fixierten Bauteil weg (Baum ueber Breitensuche)
+    std::vector<int> parent(n, -2);
+    std::vector<size_t> queue;
+    for (size_t i = 0; i < n; ++i)
+        if (components[i].grounded) { parent[i] = -1; queue.push_back(i); }
+    if (queue.empty() && n > 0) { parent[0] = -1; queue.push_back(0); }
+    for (size_t q = 0; q < queue.size(); ++q) {
+        const size_t cur = queue[q];
+        for (const auto& c : constraints) {
+            if (c.suppressed || c.a < 0 || c.b < 0 || c.a >= static_cast<int>(n) || c.b >= static_cast<int>(n)) continue;
+            const bool curIsA = c.a == static_cast<int>(cur), curIsB = c.b == static_cast<int>(cur);
+            if (!curIsA && !curIsB) continue;
+            const size_t child = static_cast<size_t>(curIsA ? c.b : c.a);
+            if (parent[child] != -2 || box[child].IsVoid()) continue;
+            parent[child] = static_cast<int>(cur);
+            // Richtung aus der Geometrie am Elternteil
+            const MateGeom g = mateGeometry(components[cur], curIsA ? c.pa : c.pb, curIsA ? c.edgeA : c.edgeB);
+            gp_Vec dir;
+            if (g.kind != MateGeom::None) {
+                dir = gp_Vec(g.d);
+                gp_Dir fn;
+                const bool parentEdge = curIsA ? c.edgeA : c.edgeB;
+                if (g.kind == MateGeom::Circle && parentEdge
+                    && edgeFaceNormal(components[cur].shape, curIsA ? c.pa : c.pb, fn)) {
+                    // Kreiskante: aus der Flaeche heraus, auf der sie liegt (z. B. Bohrung oben -> nach oben)
+                    dir = gp_Vec(fn.Transformed(components[cur].trsf));
+                } else if (g.kind != MateGeom::Plane) {
+                    // Achse: zum Kind hin zeigen lassen
+                    const double s = gp_Vec(boxCenter(box[cur]), boxCenter(box[child])).Dot(dir);
+                    if (s < -1e-6) dir.Reverse();
+                }
+            } else {
+                dir = gp_Vec(boxCenter(box[cur]), boxCenter(box[child]));
+                if (dir.Magnitude() < 1e-9) dir = gp_Vec(0, 0, 1);
+                dir.Normalize();
+            }
+            const double dist = (extentAlong(box[child], gp_Dir(dir)) + 5.0) * explodeSpread;
+            off[child] = off[cur] + dir * dist;
+            queue.push_back(child);
+        }
+    }
+    // Lose Bauteile: radial
+    for (size_t i = 0; i < n; ++i)
+        if (parent[i] == -2 && !box[i].IsVoid()) off[i] = gp_Vec(mid, boxCenter(box[i])) * explodeSpread;
+    return off;
+}
+
+gp_Trsf Assembly::explodedTrsf(size_t i, double t) const
+{
+    const Component& c = components.at(i);
+    if (t <= 0 || c.shape.IsNull()) return c.trsf;
+    const std::vector<gp_Vec> off = autoExplode();
+    gp_Trsf m;
+    m.SetTranslation((off[i] + c.explode) * t);
+    return m.Multiplied(c.trsf);
+}
+
+TopoDS_Shape Assembly::explodedCompound(double t) const
+{
+    TopoDS_Compound comp;
+    BRep_Builder b;
+    b.MakeCompound(comp);
+    bool any = false;
+    const std::vector<gp_Vec> off = autoExplode();
+    for (size_t i = 0; i < components.size(); ++i)
+        if (!components[i].shape.IsNull()) {
+            gp_Trsf m;
+            m.SetTranslation((off[i] + components[i].explode) * t);
+            b.Add(comp, components[i].shape.Moved(TopLoc_Location(m.Multiplied(components[i].trsf))));
+            any = true;
+        }
+    return any ? TopoDS_Shape(comp) : TopoDS_Shape();
+}
+
+int Assembly::driveTo(size_t ci, double value, const std::vector<gp_Trsf>& base, std::string* error)
+{
+    if (ci >= constraints.size()) return -1;
+    AssemblyConstraint& c = constraints[ci];
+    if (c.a < 0 || c.b < 0 || c.a >= static_cast<int>(components.size()) || c.b >= static_cast<int>(components.size())) return -1;
+    for (size_t i = 0; i < base.size() && i < components.size(); ++i) components[i].trsf = base[i];
+    // bewegt wird das nicht fixierte Bauteil (bevorzugt b)
+    const int mover = !components[static_cast<size_t>(c.b)].grounded ? c.b : (!components[static_cast<size_t>(c.a)].grounded ? c.a : -1);
+    if (mover < 0) {
+        if (error) *error = "Beide Bauteile sind fixiert";
+        return -1;
+    }
+    if (c.motion == AssemblyConstraint::Motion::Slide) {
+        c.offset = value;
+    } else {
+        // Drehachse aus der Geometrie des anderen Bauteils
+        const bool moverIsB = mover == c.b;
+        const Component& fixedComp = components[static_cast<size_t>(moverIsB ? c.a : c.b)];
+        const MateGeom g = mateGeometry(fixedComp, moverIsB ? c.pa : c.pb, moverIsB ? c.edgeA : c.edgeB);
+        if (g.kind != MateGeom::Axis && g.kind != MateGeom::Circle && g.kind != MateGeom::Plane) {
+            if (error) *error = "Keine Drehachse gefunden";
+            return -1;
+        }
+        gp_Trsf r;
+        r.SetRotation(gp_Ax1(g.p, g.d), value * M_PI / 180.0);
+        Component& m = components[static_cast<size_t>(mover)];
+        m.trsf = r.Multiplied(m.trsf);
+    }
+    std::string err;
+    if (!solve(&err)) {
+        if (error) *error = err;
+        return -1;
+    }
+    return mover;
+}
+
+double Assembly::clashVolume(size_t a, size_t b) const
+{
+    const TopoDS_Shape sa = components.at(a).placed(), sb = components.at(b).placed();
+    if (sa.IsNull() || sb.IsNull()) return 0;
+    Bnd_Box ba, bb;
+    BRepBndLib::Add(sa, ba);
+    BRepBndLib::Add(sb, bb);
+    if (ba.IsOut(bb)) return 0;
+    try {
+        BRepAlgoAPI_Common common(sa, sb);
+        if (!common.IsDone()) return 0;
+        GProp_GProps g;
+        BRepGProp::VolumeProperties(common.Shape(), g);
+        return std::max(0.0, g.Mass());
+    } catch (...) {
+        return 0;
+    }
+}
+
 std::string Assembly::nextComponentName(const std::string& base) const
 {
     for (int i = 1;; ++i) {
@@ -616,7 +810,9 @@ std::string Assembly::toText(const std::string& baseDir) const
         o << "comp = " << escA(c.name) << ";file=" << escA(file) << ";t=";
         for (int r = 1; r <= 3; ++r)
             for (int k = 1; k <= 4; ++k) o << (r == 1 && k == 1 ? "" : ",") << c.trsf.Value(r, k);
-        o << ";ground=" << (c.grounded ? 1 : 0) << '\n';
+        o << ";ground=" << (c.grounded ? 1 : 0);
+        if (c.explode.Magnitude() > 1e-9) o << ";ex=" << c.explode.X() << ',' << c.explode.Y() << ',' << c.explode.Z();
+        o << '\n';
     }
     auto pt = [&](const gp_Pnt& p) {
         std::ostringstream s;
@@ -625,10 +821,15 @@ std::string Assembly::toText(const std::string& baseDir) const
         s << p.X() << ',' << p.Y() << ',' << p.Z();
         return s.str();
     };
-    for (const auto& c : constraints)
+    for (const auto& c : constraints) {
         o << "mate = " << escA(c.name) << ";type=" << static_cast<int>(c.type) << ";a=" << c.a << ";b=" << c.b
           << ";pa=" << pt(c.pa) << ";pb=" << pt(c.pb) << ";ea=" << (c.edgeA ? 1 : 0) << ";eb=" << (c.edgeB ? 1 : 0)
-          << ";off=" << c.offset << ";flip=" << (c.flip ? 1 : 0) << ";sup=" << (c.suppressed ? 1 : 0) << '\n';
+          << ";off=" << c.offset << ";flip=" << (c.flip ? 1 : 0) << ";sup=" << (c.suppressed ? 1 : 0);
+        if (c.drive) o << ";drv=" << static_cast<int>(c.motion) << ";lo=" << c.lo << ";hi=" << c.hi;
+        o << '\n';
+    }
+    if (std::abs(explodeSpread - 1.0) > 1e-9 || explodeMode != 0)
+        o << "explode = " << explodeSpread << ";mode=" << explodeMode << '\n';
     return o.str();
 }
 
@@ -671,6 +872,10 @@ bool Assembly::fromText(const std::string& text, std::string* error)
                 for (int i = 0; i < 12; ++i) m[i] = numA(v[static_cast<size_t>(i)]);
                 c.trsf.SetValues(m[0], m[1], m[2], m[3], m[4], m[5], m[6], m[7], m[8], m[9], m[10], m[11]);
                 c.grounded = at.count("ground") && numA(at["ground"]) != 0;
+                if (at.count("ex")) {
+                    const gp_Pnt e = pointA(at["ex"]);
+                    c.explode = gp_Vec(e.XYZ());
+                }
                 a.components.push_back(c);
             } else if (key == "mate") {
                 AssemblyConstraint c;
@@ -685,7 +890,16 @@ bool Assembly::fromText(const std::string& text, std::string* error)
                 c.offset = at.count("off") ? numA(at["off"]) : 0.0;
                 c.flip = at.count("flip") && numA(at["flip"]) != 0;
                 c.suppressed = at.count("sup") && numA(at["sup"]) != 0;
+                if (at.count("drv")) {
+                    c.drive = true;
+                    c.motion = numA(at["drv"]) != 0 ? AssemblyConstraint::Motion::Rotate : AssemblyConstraint::Motion::Slide;
+                    c.lo = at.count("lo") ? numA(at["lo"]) : 0.0;
+                    c.hi = at.count("hi") ? numA(at["hi"]) : 10.0;
+                }
                 a.constraints.push_back(c);
+            } else if (key == "explode") {
+                a.explodeSpread = numA(parts.at(0));
+                a.explodeMode = at.count("mode") ? std::clamp(static_cast<int>(numA(at["mode"])), 0, 4) : 0;
             }
         }
     } catch (const std::exception& e) {

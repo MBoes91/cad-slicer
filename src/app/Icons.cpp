@@ -721,6 +721,28 @@ void paint(Icon kind, QPainter& p)
         p.drawPolygon(isoPlane(s, 0, 0, w, d, 0));
         break;
     }
+    case Icon::Explode: {
+        // drei Teile auseinandergezogen mit Bewegungslinien
+        const Iso s{QPointF(32, 30), 1.0};
+        p.setPen(QPen(QColor(120, 134, 154), 1.2, Qt::DashLine));
+        p.drawLine(s(8, 8, -18), s(8, 8, 18));
+        isoBox(p, s, 0, 0, -22, 16, 16, 6);
+        isoBox(p, s, 2, 2, -6, 12, 12, 6, kAmberTone);
+        isoBox(p, s, 0, 0, 10, 16, 16, 6);
+        break;
+    }
+    case Icon::Drive: {
+        // Gelenk: Bolzen mit Drehpfeil
+        p.setPen(QPen(kInk, kPen));
+        isoCylinder(p, QPointF(32, 44), 8, 26);
+        p.setPen(QPen(QColor(36, 86, 160), 3.0, Qt::SolidLine, Qt::RoundCap));
+        p.setBrush(Qt::NoBrush);
+        p.drawArc(QRectF(10, 24, 44, 20), 200 * 16, 260 * 16);
+        p.setBrush(QColor(36, 86, 160));
+        p.setPen(Qt::NoPen);
+        p.drawPolygon(QPolygonF({{50, 26}, {58, 32}, {48, 34}}));
+        break;
+    }
     case Icon::History: {
         // Liste von Arbeitsschritten mit Uhr
         p.setPen(QPen(kInk, kPen));

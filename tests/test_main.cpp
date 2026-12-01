@@ -531,6 +531,59 @@ static void testAssembly()
         bb.Get(x0, y0, z0, x1, y1, z1);
         CHECK(std::abs(z1 - 15) < 0.05);
     }
+    // Gelenk: Schieben auf 5 mm, Drehen um die Einfuegeachse, Kollision
+    {
+        std::vector<gp_Trsf> base;
+        for (const auto& c : asmb.components) base.push_back(c.trsf);
+        asmb.constraints[0].motion = fw::AssemblyConstraint::Motion::Slide;
+        CHECK(asmb.driveTo(0, 5, base) == 1);
+        Bnd_Box bb;
+        BRepBndLib::Add(asmb.components[1].placed(), bb);
+        double x0, y0, z0, x1, y1, z1;
+        bb.Get(x0, y0, z0, x1, y1, z1);
+        CHECK(std::abs(z1 - 18) < 0.05);
+        CHECK(asmb.clashVolume(0, 1) < 0.05);
+        CHECK(asmb.driveTo(0, -4, base) == 1);   // Bund 4 mm in der Platte
+        std::printf("Gelenk-Kollision: %.1f mm3\n", asmb.clashVolume(0, 1));
+        CHECK(asmb.clashVolume(0, 1) > 100);
+        asmb.constraints[0].offset = 2;
+        asmb.constraints[0].motion = fw::AssemblyConstraint::Motion::Rotate;
+        CHECK(asmb.driveTo(0, 90, base) == 1);
+        const gp_Pnt before = gp_Pnt(10, 0, 0).Transformed(base[1]);
+        const gp_Pnt after = gp_Pnt(10, 0, 0).Transformed(asmb.components[1].trsf);
+        std::printf("Gelenk gedreht: %.2f mm Weg, Achse bleibt bei %.2f/%.2f\n", before.Distance(after),
+                    gp_Pnt(0, 0, 0).Transformed(asmb.components[1].trsf).X(), gp_Pnt(0, 0, 0).Transformed(asmb.components[1].trsf).Y());
+        CHECK(std::abs(before.Distance(after) - 10 * std::sqrt(2.0)) < 0.05);
+        CHECK(asmb.residual(asmb.constraints[0]) < 1e-4);
+        asmb.constraints[0].offset = 2;
+        for (size_t i = 0; i < base.size(); ++i) asmb.components[i].trsf = base[i];
+        asmb.constraints[0].drive = true;
+        asmb.constraints[0].lo = 0;
+        asmb.constraints[0].hi = 270;
+        // Explosion: von Hand 30 mm nach oben, halb ausgefahren = 15 mm
+        asmb.components[1].explode = gp_Vec(0, 0, 30);
+        asmb.explodeSpread = 1;
+        asmb.explodeMode = 0;
+        {
+            // automatisch: Stift wandert entlang der Einfuegeachse nach oben (Hoehe 18 + 5 mm)
+            const auto off = asmb.autoExplode();
+            std::printf("Explosion automatisch: Stift %.2f/%.2f/%.2f\n", off[1].X(), off[1].Y(), off[1].Z());
+            CHECK(off[0].Magnitude() < 1e-9 && std::abs(off[1].Z() - 23) < 0.05 && std::abs(off[1].X()) < 1e-6);
+        }
+        asmb.explodeMode = 2;
+        asmb.explodeSpread = 0;
+        const gp_Trsf ex = asmb.explodedTrsf(1, 0.5);
+        CHECK(std::abs(ex.TranslationPart().Z() - base[1].TranslationPart().Z() - 15) < 1e-6);
+        CHECK(!asmb.explodedCompound(1.0).IsNull());
+        fw::Assembly r;
+        CHECK(r.fromText(asmb.toText(dir.u8string())));
+        CHECK(r.constraints[0].drive && r.constraints[0].motion == fw::AssemblyConstraint::Motion::Rotate && std::abs(r.constraints[0].hi - 270) < 1e-9);
+        CHECK(std::abs(r.components[1].explode.Z() - 30) < 1e-9 && r.explodeMode == 2 && std::abs(r.explodeSpread) < 1e-9);
+        asmb.explodeMode = 0;
+        asmb.explodeSpread = 1;
+        asmb.components[1].explode = gp_Vec();
+        asmb.constraints[0].drive = false;
+    }
     // Speichern mit relativen Pfaden und wieder laden
     const std::string text = asmb.toText(dir.u8string());
     CHECK(text.find("file=platte.fwpart") != std::string::npos);
