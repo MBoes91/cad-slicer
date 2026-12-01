@@ -49,6 +49,7 @@ add_library(formwerk_core STATIC
   src/core/Drawing.cpp
   src/core/Assembly.cpp
   src/core/StandardParts.cpp
+  src/core/SheetMetal.cpp
   src/core/Thread.cpp
   src/core/WorkFeatures.cpp
   src/core/SketchOps.cpp

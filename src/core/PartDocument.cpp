@@ -1,4 +1,5 @@
 #include "core/PartDocument.h"
+#include "core/SheetMetal.h"
 
 #include <BRepMesh_IncrementalMesh.hxx>
 #include <Standard_Failure.hxx>
@@ -266,6 +267,9 @@ void writeModifyFeature(std::ostream& o, const FeaturePtr& f, bool embedImports)
           << ";cbd=" << h->cbDiameter << ";cbdepth=" << h->cbDepth << ";csd=" << h->csDiameter
           << ";csangle=" << h->csAngle << ";tip=" << h->tipAngle;
         if (h->fit != FitKind::None) o << ";fit=" << static_cast<int>(h->fit) << ";fitc=" << h->fitClearance;
+    } else if (auto fl = std::dynamic_pointer_cast<FlangeFeature>(f)) {
+        o << "flange = " << safeName(f->name()) << ";size=" << fl->size << ";edges=" << pointList(fl->edges)
+          << ";a=" << fl->angle << ";r=" << fl->radius << ";k=" << fl->kFactor << ";flip=" << (fl->flip ? 1 : 0);
     } else if (auto e = std::dynamic_pointer_cast<EdgeFeature>(f)) {
         o << (f->type() == FeatureType::Fillet ? "fillet = " : "chamfer = ") << safeName(f->name())
           << ";size=" << e->size << ";edges=" << pointList(e->edges);
@@ -632,7 +636,7 @@ bool PartDocument::fromText(const std::string& text, std::string* error)
                 }
                 features.push_back(f);
                 featuresByName[f->name()] = f;
-            } else if (key == "hole" || key == "fillet" || key == "chamfer" || key == "pattern" || key == "mirror" || key == "shell" || key == "import" || key == "thread" || key == "workplane" || key == "workaxis" || key == "emboss" || key == "sweep" || key == "loft" || key == "rib" || key == "draft" || key == "fit") {
+            } else if (key == "hole" || key == "fillet" || key == "chamfer" || key == "pattern" || key == "mirror" || key == "shell" || key == "import" || key == "thread" || key == "workplane" || key == "workaxis" || key == "emboss" || key == "sweep" || key == "loft" || key == "rib" || key == "draft" || key == "fit" || key == "flange") {
                 const auto a = attrs(parts);
                 auto get = [&](const char* k, double def) { return a.count(k) ? num(a.at(k)) : def; };
                 auto flag = [&](const char* k) { return a.count(k) && a.at(k) == "1"; };
@@ -708,10 +712,18 @@ bool PartDocument::fromText(const std::string& text, std::string* error)
                     h->fit = static_cast<FitKind>(std::clamp(static_cast<int>(get("fit", 0)), 0, 4));
                     h->fitClearance = get("fitc", 0);
                     f = h;
-                } else if (key == "fillet" || key == "chamfer") {
+                } else if (key == "fillet" || key == "chamfer" || key == "flange") {
                     std::shared_ptr<EdgeFeature> e;
                     if (key == "fillet") e = std::make_shared<FilletFeature>(parts.at(0));
-                    else e = std::make_shared<ChamferFeature>(parts.at(0));
+                    else if (key == "chamfer") e = std::make_shared<ChamferFeature>(parts.at(0));
+                    else {
+                        auto fl = std::make_shared<FlangeFeature>(parts.at(0));
+                        fl->angle = get("a", 90);
+                        fl->radius = get("r", 2);
+                        fl->kFactor = get("k", 0.44);
+                        fl->flip = flag("flip");
+                        e = fl;
+                    }
                     e->size = num(need(a, "size"));
                     for (const auto& pt : split(need(a, "edges"), '/')) {
                         const auto v = split(pt, ',');

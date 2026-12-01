@@ -721,6 +721,31 @@ void paint(Icon kind, QPainter& p)
         p.drawPolygon(isoPlane(s, 0, 0, w, d, 0));
         break;
     }
+    case Icon::SheetFace: {
+        const Iso s{QPointF(30, 30), 1.0};
+        shadow(p, s(14, 14, -4) + QPointF(0, 4), 28, 10);
+        isoBox(p, s, -4, -4, -4, 36, 32, 4);
+        break;
+    }
+    case Icon::Flange: {
+        // Grundblech, Biegung (hervorgehoben) und hochstehende Lasche
+        const Iso s{QPointF(28, 34), 1.0};
+        isoBox(p, s, 0, 0, -4, 26, 26, 4);
+        isoBox(p, s, 26, 0, 4, 4, 26, 22, kAmberTone);
+        drawFace(p, QPolygonF({s(26, 26, -4), s(30, 26, -4), s(30, 26, 4), s(26, 26, 0)}), kAmberTone.left);
+        break;
+    }
+    case Icon::FlatPattern: {
+        // abgewickelter Kasten: Kreuzform mit gestrichelten Biegelinien
+        QPolygonF cross({{22, 6}, {42, 6}, {42, 22}, {58, 22}, {58, 42}, {42, 42}, {42, 58}, {22, 58}, {22, 42}, {6, 42}, {6, 22}, {22, 22}});
+        drawFace(p, cross, kBody.top);
+        p.setPen(QPen(kAmber, 1.6, Qt::DashLine));
+        p.drawLine(QPointF(22, 22), QPointF(42, 22));
+        p.drawLine(QPointF(22, 42), QPointF(42, 42));
+        p.drawLine(QPointF(22, 22), QPointF(22, 42));
+        p.drawLine(QPointF(42, 22), QPointF(42, 42));
+        break;
+    }
     case Icon::RectPattern: {
         const Iso s{QPointF(32, 18), 1.0};
         p.setPen(QPen(kInk, 1.0, Qt::DashLine));

@@ -261,6 +261,9 @@ private:
     QAction* m_actSection = nullptr;
     QDialog* m_sectionDlg = nullptr;
     void showSectionDialog(bool on);
+    void cmdSheetFace();
+    void cmdFlange();
+    void cmdFlatPattern();
     std::function<void()> m_sectionApply;
     // fuer die Markierungsmenues
     QAction* m_lastCommand = nullptr;

@@ -20,6 +20,7 @@
 #include "app/DrawingView.h"
 #include "app/AssemblyWindow.h"
 #include "core/StandardParts.h"
+#include "core/SheetMetal.h"
 #include "core/Measure.h"
 
 #include <BRepBuilderAPI_MakePolygon.hxx>
@@ -61,6 +62,7 @@
 #include <QDockWidget>
 #include <QFile>
 #include <QFileDialog>
+#include <STEPControl_Writer.hxx>
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QLabel>
@@ -1500,8 +1502,14 @@ void MainWindow::buildRibbon()
         menu->addAction(makeIcon(Icon::WorkAxis), QString::fromUtf8("Schnittlinie zweier Ebenen"), this, [this] { cmdWorkAxis(1); });
         aWorkAxis->setMenu(menu);
     }
+    auto* aSheetFace = act("Fläche", Icon::SheetFace, {}, [this] { cmdSheetFace(); });
+    aSheetFace->setToolTip(QString::fromUtf8("Blech-Fläche: geschlossene Skizze in Blechdicke extrudieren (Grundblech)"));
+    auto* aFlange = act("Lasche", Icon::Flange, {}, [this] { cmdFlange(); });
+    aFlange->setToolTip(QString::fromUtf8("Lasche: an geraden Blechkanten eine gebogene Lasche anfügen (Länge, Winkel, Biegeradius, K-Faktor)"));
+    auto* aFlat = act("Abwicklung", Icon::FlatPattern, {}, [this] { cmdFlatPattern(); });
+    aFlat->setToolTip(QString::fromUtf8("Abwicklung: Blechteil flach ausrollen, Zuschnittmaße anzeigen, als DXF oder STEP speichern"));
     auto* aPrintEnv = act("3D-Druck", Icon::PrintEnv, {}, [this] { enterPrintEnvironment(); });
-    for (QAction* a : {aSketch, aExtrude, aRevolve, aHole, aFillet, aChamfer, aShell, aThread, aFitAct, aEmboss, aSweep, aLoft, aRib, aDraft, aRectPat, aCircPat, aMirror, aWorkPlane, aWorkAxis})
+    for (QAction* a : {aSketch, aExtrude, aRevolve, aHole, aFillet, aChamfer, aShell, aThread, aFitAct, aEmboss, aSweep, aLoft, aRib, aDraft, aRectPat, aCircPat, aMirror, aWorkPlane, aWorkAxis, aSheetFace, aFlange})
         connect(a, &QAction::triggered, this, [this, a] { m_lastCommand = a; });
     aPrintEnv->setToolTip(QString::fromUtf8("3D-Druck-Umgebung: Druckeinstellungen, Modifikatoren, Slicen, G-Code"));
 
@@ -1588,8 +1596,8 @@ void MainWindow::buildRibbon()
 
     m_modelActions = {aZone, aEnforce, aBlock, aSketch, aExtrude, aRevolve, aHole, aSlice, m_previewAction, aSave,
                       aSettings, aEvent, aPrintEnv, aMeasure, aMeasureTool, aUpdate, aExitPrint, aParams, aVariants, aDrawing,
-                      aFillet, aChamfer, aShell, aThread, aFitAct, aEmboss, aSweep, aLoft, aRib, aDraft, aRectPat, aCircPat, aMirror, aWorkPlane, aWorkAxis};
-    m_docActions = {aSketch, aExtrude, aRevolve, aHole, aFillet, aChamfer, aShell, aThread, aFitAct, aEmboss, aSweep, aLoft, aRib, aDraft, aRectPat, aCircPat, aMirror, aWorkPlane, aWorkAxis, aPrintEnv, aMeasure, aMeasureTool, aUpdate, aHome, aFit, aPrev, aPan, aZoom, aOrbit,
+                      aFillet, aChamfer, aShell, aThread, aFitAct, aEmboss, aSweep, aLoft, aRib, aDraft, aRectPat, aCircPat, aMirror, aWorkPlane, aWorkAxis, aSheetFace, aFlange, aFlat};
+    m_docActions = {aSheetFace, aFlange, aFlat, aSketch, aExtrude, aRevolve, aHole, aFillet, aChamfer, aShell, aThread, aFitAct, aEmboss, aSweep, aLoft, aRib, aDraft, aRectPat, aCircPat, aMirror, aWorkPlane, aWorkAxis, aPrintEnv, aMeasure, aMeasureTool, aUpdate, aHome, aFit, aPrev, aPan, aZoom, aOrbit,
                     aTop, aFront, aRight, aSlice, aSave, aEvent, aZone, aEnforce, aBlock, m_previewAction};
 
     // --- Skizze (kontextuelles Register, nur im Skizzenmodus sichtbar)
@@ -1819,6 +1827,8 @@ void MainWindow::buildRibbon()
                                      makePanel("Arbeitselemente", {aWorkPlane, aWorkAxis}),
                                      makePanel("Muster", {aRectPat, aCircPat, aMirror})});
     m_ribbon->addTab(m_modelTabPage, "3D-Modell");
+    m_ribbon->addTab(makeRibbonPage({makePanel("Skizze", {aSketch}), makePanel("Erstellen", {aSheetFace, aFlange}),
+                                     makePanel("Abwicklung", {aFlat})}), "Blech");
     m_ribbon->addTab(makeRibbonPage({makePanel("Messen", {aMeasureTool}), makePanel("Eigenschaften", {aMeasure}), makePanel("3D-Druck", {aPrintCheck, aCalibrate})}), QString::fromUtf8("Prüfen"));
     auto* aImportRibbon = act("Importieren", Icon::OpenDoc, {}, [this] { cmdImport(); });
     aImportRibbon->setToolTip(QString::fromUtf8("STEP- oder STL-Datei als Körper einfügen"));
@@ -2350,6 +2360,7 @@ void MainWindow::refreshBrowser()
         else if (auto rb = std::dynamic_pointer_cast<fw::RibFeature>(f)) { icon = Icon::Rib; used = rb->sketch; }
         else if (f->type() == fw::FeatureType::Draft) icon = Icon::Draft;
         else if (f->type() == fw::FeatureType::Fit) icon = Icon::Clearance;
+        else if (f->type() == fw::FeatureType::Flange) icon = Icon::Flange;
         else if (f->type() == fw::FeatureType::WorkPlane) icon = Icon::WorkPlane;
         else if (f->type() == fw::FeatureType::WorkAxis) icon = Icon::WorkAxis;
         else if (f->type() == fw::FeatureType::Import) icon = Icon::OpenDoc;
@@ -2703,6 +2714,122 @@ void MainWindow::cmdEdgeFeature(bool fillet)
     else f = std::make_shared<fw::ChamferFeature>(m_doc.nextName("Fase"), 1.0);
     m_doc.addFeature(f);
     beginFeatureEdit(f, true, backup);
+}
+
+void MainWindow::cmdSheetFace()
+{
+    if (m_editFeature || m_pickingPlane) return;
+    auto sk = defaultProfileSketch();
+    if (!sk) {
+        QMessageBox::information(this, QString::fromUtf8("Fläche"), QString::fromUtf8("Bitte zuerst eine 2D-Skizze mit geschlossener Kontur erstellen (Blech › Skizze)."));
+        return;
+    }
+    const double t = QSettings().value("blech/dicke", 2.0).toDouble();
+    const std::string backup = m_doc.toText();
+    auto f = std::make_shared<fw::ExtrudeFeature>(m_doc.nextName(QString::fromUtf8("Blechfläche").toStdString()), sk, t, fw::BooleanOp::Join);
+    m_doc.addFeature(f);
+    beginFeatureEdit(f, true, backup);
+    statusBar()->showMessage(QString::fromUtf8("Blechdicke %1 mm – der Abstand ist die Dicke; Laschen übernehmen sie automatisch.")
+                                 .arg(QLocale(QLocale::German).toString(t)), 6000);
+}
+
+void MainWindow::cmdFlange()
+{
+    if (m_editFeature || m_pickingPlane) return;
+    if (m_doc.body().IsNull()) {
+        QMessageBox::information(this, "Lasche", QString::fromUtf8("Zuerst ein Grundblech erstellen (Blech › Fläche)."));
+        return;
+    }
+    const std::string backup = m_doc.toText();
+    auto f = std::make_shared<fw::FlangeFeature>(m_doc.nextName("Lasche"), 10.0);
+    f->radius = QSettings().value("blech/radius", 2.0).toDouble();
+    m_doc.addFeature(f);
+    beginFeatureEdit(f, true, backup);
+}
+
+void MainWindow::cmdFlatPattern()
+{
+    if (m_editFeature || m_pickingPlane) return;
+    if (m_doc.body().IsNull()) {
+        QMessageBox::information(this, "Abwicklung", QString::fromUtf8("Es ist noch kein Blechteil vorhanden."));
+        return;
+    }
+    std::string err;
+    std::vector<fw::BendLine> bends;
+    const TopoDS_Shape flat = fw::flatPattern(m_doc, &err, &bends);
+    if (flat.IsNull()) {
+        QMessageBox::warning(this, "Abwicklung", QString::fromUtf8("Abwicklung nicht möglich: %1").arg(QString::fromStdString(err)));
+        return;
+    }
+    QDialog dlg(this);
+    dlg.setWindowTitle(QString::fromUtf8("Abwicklung  ›  %1").arg(QString::fromStdString(m_doc.name())));
+    dlg.resize(820, 620);
+    auto* lay = new QVBoxLayout(&dlg);
+    auto* view = new OcctView(&dlg);
+    lay->addWidget(view, 1);
+    Bnd_Box bx;
+    BRepBndLib::AddOptimal(flat, bx, Standard_False, Standard_False);
+    double x0, y0, z0, x1, y1, z1;
+    bx.Get(x0, y0, z0, x1, y1, z1);
+    const QLocale de(QLocale::German);
+    double ext[3] = {x1 - x0, y1 - y0, z1 - z0};
+    const V3d_TypeOfOrientation look = (ext[2] <= ext[0] && ext[2] <= ext[1]) ? V3d_Zpos : (ext[1] <= ext[0] ? V3d_Yneg : V3d_Xpos);
+    std::sort(ext, ext + 3);
+    auto* info = new QLabel(QString::fromUtf8("Zuschnitt: %1 × %2 mm, Blechdicke %3 mm, %4 Biegung(en). Biegelinien gestrichelt, Biegezugabe nach K-Faktor.")
+                                .arg(de.toString(ext[2], 'f', 2), de.toString(ext[1], 'f', 2), de.toString(ext[0], 'f', 2)).arg(bends.size() / 2));
+    lay->addWidget(info);
+    auto* row = new QHBoxLayout;
+    auto* dxf = new QPushButton(QString::fromUtf8("Als DXF speichern …"));
+    auto* step = new QPushButton(QString::fromUtf8("Als STEP speichern …"));
+    auto* close = new QPushButton(QString::fromUtf8("Schließen"));
+    row->addWidget(dxf);
+    row->addWidget(step);
+    row->addStretch();
+    row->addWidget(close);
+    lay->addLayout(row);
+    connect(close, &QPushButton::clicked, &dlg, &QDialog::accept);
+    const QString base = (m_doc.name().empty() ? QString("blech") : QString::fromStdString(m_doc.name())) + "-abwicklung";
+    connect(dxf, &QPushButton::clicked, &dlg, [this, &dlg, flat, base, bends] {
+        const QString path = QFileDialog::getSaveFileName(&dlg, "DXF speichern", base + ".dxf", "DXF (*.dxf)");
+        if (path.isEmpty()) return;
+        if (!fw::writeFlatDxf(flat, QFile::encodeName(path).toStdString(), bends))
+            QMessageBox::warning(&dlg, "DXF", QString::fromUtf8("Die Datei konnte nicht geschrieben werden."));
+        else statusBar()->showMessage(QString::fromUtf8("Abwicklung gespeichert: %1").arg(path), 5000);
+    });
+    connect(step, &QPushButton::clicked, &dlg, [this, &dlg, flat, base] {
+        const QString path = QFileDialog::getSaveFileName(&dlg, "STEP speichern", base + ".step", "STEP (*.step *.stp)");
+        if (path.isEmpty()) return;
+        STEPControl_Writer w;
+        if (w.Transfer(flat, STEPControl_AsIs) != IFSelect_RetDone || w.Write(QFile::encodeName(path).constData()) != IFSelect_RetDone)
+            QMessageBox::warning(&dlg, "STEP", QString::fromUtf8("Die Datei konnte nicht geschrieben werden."));
+        else statusBar()->showMessage(QString::fromUtf8("Abwicklung gespeichert: %1").arg(path), 5000);
+    });
+    dlg.show();
+    QTimer::singleShot(0, &dlg, [view, flat, look, bends] {
+        if (view->context().IsNull()) return;
+        Handle(AIS_Shape) ais = new AIS_Shape(flat);
+        ais->SetColor(Quantity_Color(0.62, 0.68, 0.76, Quantity_TOC_sRGB));
+        ais->Attributes()->SetFaceBoundaryDraw(true);
+        ais->Attributes()->FaceBoundaryAspect()->SetColor(Quantity_NOC_BLACK);
+        view->context()->Display(ais, AIS_Shaded, 0, false);
+        ais->SetMaterial(Graphic3d_NOM_PLASTER);
+        view->context()->Deactivate(ais);
+        if (!bends.empty()) {
+            TopoDS_Compound comp;
+            BRep_Builder bb;
+            bb.MakeCompound(comp);
+            for (const auto& l : bends)
+                if (l.a.Distance(l.b) > 1e-6) bb.Add(comp, BRepBuilderAPI_MakeEdge(l.a, l.b).Edge());
+            Handle(AIS_Shape) lines = new AIS_Shape(comp);
+            lines->SetColor(Quantity_Color(0.85, 0.45, 0.10, Quantity_TOC_sRGB));
+            lines->Attributes()->SetWireAspect(new Prs3d_LineAspect(Quantity_Color(0.85, 0.45, 0.10, Quantity_TOC_sRGB), Aspect_TOL_DASH, 1.5));
+            lines->SetZLayer(Graphic3d_ZLayerId_Topmost);
+            view->context()->Display(lines, AIS_WireFrame, -1, false);
+        }
+        view->setStandardView(look);
+        view->fitAll();
+    });
+    dlg.exec();
 }
 
 void MainWindow::cmdShell()
@@ -3099,6 +3226,51 @@ bool MainWindow::buildModifyPanel(const fw::FeaturePtr& f)
         });
         layoutRows();
         m_editDistance = dia; // erhaelt den Fokus
+        return true;
+    }
+
+    if (auto fl = std::dynamic_pointer_cast<fw::FlangeFeature>(f)) {
+        m_panel->begin(makeIcon(Icon::Flange), QString::fromUtf8("Lasche  ›  %1").arg(name));
+        auto* sec = m_panel->addSection("Kanten");
+        m_edgeCount = new QLabel;
+        sec->addRow("Gewählt", m_edgeCount);
+        auto* clear = new QPushButton("Auswahl aufheben");
+        sec->addRow("", clear);
+        auto* form = m_panel->addSection("Form");
+        auto* len = paramEdit(f, "size", fl->size, "mm", evaluator());
+        form->addRow(QString::fromUtf8("Länge"), len);
+        auto* ang = paramEdit(f, "a", fl->angle, QString::fromUtf8("°"), evaluator());
+        form->addRow("Winkel", ang);
+        auto* flip = new QCheckBox(QString::fromUtf8("Zur anderen Seite biegen"));
+        flip->setChecked(fl->flip);
+        form->addRow("", flip);
+        auto* bend = m_panel->addSection("Biegung");
+        auto* rad = paramEdit(f, "r", fl->radius, "mm", evaluator());
+        bend->addRow("Innenradius", rad);
+        auto* kf = new QDoubleSpinBox;
+        kf->setRange(0, 1);
+        kf->setDecimals(2);
+        kf->setSingleStep(0.01);
+        kf->setValue(fl->kFactor);
+        kf->setToolTip(QString::fromUtf8("Lage der neutralen Faser (0 = innen, 0,5 = Mitte). Stahl/Alu meist 0,33–0,44."));
+        bend->addRow("K-Faktor", kf);
+        auto apply = [this, fl, f, len, ang, rad, kf, flip] {
+            fl->size = len->value();
+            fl->angle = ang->value();
+            fl->radius = rad->value();
+            fl->kFactor = kf->value();
+            fl->flip = flip->isChecked();
+            storeExpr(f, "size", len);
+            storeExpr(f, "a", ang);
+            storeExpr(f, "r", rad);
+            QSettings().setValue("blech/radius", fl->radius);
+            schedulePreview();
+        };
+        connect(clear, &QPushButton::clicked, m_panel, [this, fl] { fl->edges.clear(); previewFeature(); });
+        for (ValueEdit* v : {len, ang, rad}) connect(v, &ValueEdit::valueEdited, m_panel, apply);
+        connect(kf, &QDoubleSpinBox::valueChanged, m_panel, apply);
+        connect(flip, &QCheckBox::toggled, m_panel, apply);
+        m_editDistance = nullptr;
         return true;
     }
 
@@ -4002,6 +4174,8 @@ void MainWindow::previewFeature()
         m_panel->setMessage(text, false);
     } else if (std::dynamic_pointer_cast<fw::ExtrudeFeature>(m_editFeature)) {
         m_panel->setMessage(QString::fromUtf8("Tipp: Pfeil im Grafikfenster ziehen, um den Abstand zu ändern."), false);
+    } else if (std::dynamic_pointer_cast<fw::FlangeFeature>(m_editFeature)) {
+        m_panel->setMessage(QString::fromUtf8("Gerade Außenkanten des Blechs anklicken (Ober- oder Unterseite). Erneuter Klick entfernt sie."), false);
     } else if (std::dynamic_pointer_cast<fw::EdgeFeature>(m_editFeature)) {
         m_panel->setMessage(QString::fromUtf8("Kanten im Grafikfenster anklicken, erneuter Klick entfernt sie."), false);
     } else if (auto dr = std::dynamic_pointer_cast<fw::DraftFeature>(m_editFeature)) {

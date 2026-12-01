@@ -8,6 +8,7 @@
 #include "core/Drawing.h"
 #include "core/Assembly.h"
 #include "core/StandardParts.h"
+#include "core/SheetMetal.h"
 #include "core/WorkFeatures.h"
 #include "core/SketchOps.h"
 #include "core/SketchText.h"
@@ -727,6 +728,64 @@ static void testStandardParts()
         std::printf("Muttertasche: %.2f mm3 entfernt (erwartet %.2f)\n", v0 - volume(doc.body()), expect);
         CHECK(std::abs(v0 - volume(doc.body()) - expect) < 0.5);
     }
+}
+
+static void testSheetMetal()
+{
+    fw::PartDocument doc;
+    auto sk = std::make_shared<fw::Sketch>("Skizze1", fw::SketchPlane::XY);
+    sk->addRectangle(0, 0, 50, 30);
+    doc.addFeature(sk);
+    doc.addFeature(std::make_shared<fw::ExtrudeFeature>("Blech", sk, 2.0));
+    auto fl = std::make_shared<fw::FlangeFeature>("Lasche1", 10.0);
+    fl->edges.push_back(gp_Pnt(50, 15, 2));
+    fl->radius = 2;
+    fl->kFactor = 0.44;
+    doc.addFeature(fl);
+    CHECK(doc.recompute());
+    const double folded = 3000 + M_PI / 4 * (16 - 4) * 30 + 600;
+    std::printf("Lasche: Volumen %.2f (erwartet %.2f)\n", volume(doc.body()), folded);
+    CHECK(std::abs(volume(doc.body()) - folded) < 1.0);
+    Bnd_Box b;
+    BRepBndLib::Add(doc.body(), b);
+    double x0, y0, z0, x1, y1, z1;
+    b.Get(x0, y0, z0, x1, y1, z1);
+    CHECK(std::abs(x1 - 54) < 0.1 && std::abs(z1 - 14) < 0.1);
+    // Abwicklung: Biegezugabe + Laschenlaenge in X
+    const TopoDS_Shape flat = fw::flatPattern(doc);
+    CHECK(!flat.IsNull());
+    const double ba = fw::bendAllowance(90, 2, 2, 0.44);
+    Bnd_Box fb;
+    BRepBndLib::Add(flat, fb);
+    fb.Get(x0, y0, z0, x1, y1, z1);
+    std::printf("Abwicklung: Laenge %.3f (erwartet %.3f)\n", x1 - x0, 50 + ba + 10);
+    CHECK(std::abs((x1 - x0) - (50 + ba + 10)) < 0.05 && std::abs(z1 - z0 - 2) < 0.05);
+    CHECK(fw::writeFlatDxf(flat, "/tmp/fw_flat.dxf"));
+    // Gespeichert und geladen
+    fw::PartDocument d2;
+    CHECK(d2.fromText(doc.toText()) && d2.recompute());
+    CHECK(std::abs(volume(d2.body()) - folded) < 1.0);
+    // Lasche an der Unterkante biegt nach unten, zweite Lasche gegenueber
+    fl->edges = {gp_Pnt(50, 15, 0), gp_Pnt(0, 15, 2)};
+    fl->angle = 45;
+    CHECK(doc.recompute());
+    b = Bnd_Box();
+    BRepBndLib::Add(doc.body(), b);
+    b.Get(x0, y0, z0, x1, y1, z1);
+    CHECK(z0 < -5 && z1 > 7);
+    // U-Profil mit Lasche an der Laengsseite: Abwicklung darf die dritte Lasche nicht verlaengern
+    fl->edges = {gp_Pnt(50, 15, 2), gp_Pnt(0, 15, 2)};
+    fl->angle = 90;
+    auto fl2 = std::make_shared<fw::FlangeFeature>("Lasche2", 8.0);
+    fl2->edges.push_back(gp_Pnt(25, 30, 2));
+    doc.addFeature(fl2);
+    CHECK(doc.recompute());
+    std::vector<fw::BendLine> bl;
+    const TopoDS_Shape flat2 = fw::flatPattern(doc, nullptr, &bl);
+    CHECK(bl.size() == 6);
+    const double strip = 2 * 30 * (ba + 10);
+    std::printf("Abwicklung U: %.2f (erwartet %.2f)\n", volume(flat2), 3000 + 2 * strip + 2 * 50 * (ba + 8));
+    CHECK(std::abs(volume(flat2) - (3000 + 2 * strip + 2 * 50 * (ba + 8))) < 1.0);
 }
 
 static void testRevolve()
@@ -2455,6 +2514,7 @@ int main()
     testDrawing();
     testAssembly();
     testStandardParts();
+    testSheetMetal();
     testPlacement();
     testSplit();
     testBranchedProfile();
