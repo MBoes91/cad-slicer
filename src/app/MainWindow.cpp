@@ -14,6 +14,7 @@
 #include "slicer/Calibration.h"
 #include "slicer/Cost.h"
 #include "core/ThreeMF.h"
+#include "core/Lithophane.h"
 #include "slicer/Settings.h"
 #include "core/PrintPlacement.h"
 #include "core/Thread.h"
@@ -797,6 +798,163 @@ void MainWindow::cmdMeasure()
         m_doc.setMaterial(mat);
         recordChange();
     }
+}
+
+// --- Lithophane / Bild-Relief ------------------------------------------------------------------
+
+void MainWindow::cmdLithophane()
+{
+    if (m_editFeature || m_pickingPlane || m_editSketch) return;
+    const QString path = QFileDialog::getOpenFileName(this, QString::fromUtf8("Bild für Lithophane wählen"), QSettings().value("letzterOrdner").toString(),
+                                                      "Bilder (*.png *.jpg *.jpeg *.bmp *.gif *.webp)");
+    if (path.isEmpty()) return;
+    QImage img(path);
+    if (img.isNull()) {
+        QMessageBox::warning(this, "Bild-Relief", "Das Bild konnte nicht gelesen werden.");
+        return;
+    }
+    QSettings().setValue("letzterOrdner", QFileInfo(path).absolutePath());
+    // Transparenz als Weiss behandeln, dann Graustufen
+    {
+        QImage flat(img.size(), QImage::Format_RGB32);
+        flat.fill(Qt::white);
+        QPainter p(&flat);
+        p.drawImage(0, 0, img);
+        p.end();
+        img = flat.convertToFormat(QImage::Format_Grayscale8);
+    }
+
+    QDialog dlg(this);
+    dlg.setWindowTitle(QString::fromUtf8("Bild-Relief – %1").arg(QFileInfo(path).fileName()));
+    auto* top = new QHBoxLayout(&dlg);
+    auto* preview = new QLabel;
+    preview->setFixedSize(300, 300);
+    preview->setAlignment(Qt::AlignCenter);
+    preview->setStyleSheet("background: #20242a; border-radius: 4px;");
+    top->addWidget(preview);
+    auto* right = new QVBoxLayout;
+    auto* form = new QFormLayout;
+    auto* mode = new QComboBox;
+    mode->addItem(QString::fromUtf8("Lithophane (im Gegenlicht ansehen)"));
+    mode->addItem(QString::fromUtf8("Relief (hell = erhaben)"));
+    form->addRow("Art", mode);
+    auto* invert = new QCheckBox("Hell und dunkel tauschen");
+    form->addRow(QString(), invert);
+    auto box = [&](double v, double lo, double hi, int dec, const QString& suffix) {
+        auto* b = new QDoubleSpinBox;
+        b->setRange(lo, hi);
+        b->setDecimals(dec);
+        b->setValue(v);
+        b->setSuffix(suffix);
+        return b;
+    };
+    QSettings st;
+    auto* width = box(st.value("relief/breite", 100).toDouble(), 10, 400, 1, " mm");
+    auto* tmin = box(st.value("relief/min", 0.8).toDouble(), 0.2, 20, 2, " mm");
+    auto* tmax = box(st.value("relief/max", 3.0).toDouble(), 0.5, 30, 2, " mm");
+    auto* frame = box(st.value("relief/rahmen", 3.0).toDouble(), 0, 30, 1, " mm");
+    auto* res = box(st.value("relief/raster", 0.4).toDouble(), 0.15, 2, 2, " mm");
+    res->setToolTip(QString::fromUtf8("Rasterabstand: kleiner = feinere Details, aber größere Dateien und längeres Slicen. 0,4 mm passt zur Düse."));
+    auto* curve = box(st.value("relief/biegung", 0.0).toDouble(), 0, 360, 0, QString::fromUtf8("°"));
+    curve->setToolTip(QString::fromUtf8("0° = flach; z. B. 120° für einen Lampenschirm-Ausschnitt, 360° für einen Zylinder"));
+    form->addRow("Breite", width);
+    form->addRow(QString::fromUtf8("Dünnste Stelle"), tmin);
+    form->addRow(QString::fromUtf8("Dickste Stelle"), tmax);
+    form->addRow("Rahmen", frame);
+    form->addRow("Raster", res);
+    form->addRow("Biegung", curve);
+    right->addLayout(form);
+    auto* info = new QLabel;
+    info->setWordWrap(true);
+    right->addWidget(info);
+    auto* hint = new QLabel(QString::fromUtf8("Tipp: Lithophanes hochkant drucken (3D-Druck › Lage), mit 100 % Füllung "
+                                              "und hellem Filament. Kontrastreiche Fotos wirken am besten."));
+    hint->setWordWrap(true);
+    hint->setStyleSheet("color: gray");
+    right->addWidget(hint);
+    right->addStretch();
+    auto* bb = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+    bb->button(QDialogButtonBox::Ok)->setText(QString::fromUtf8("Erzeugen"));
+    QObject::connect(bb, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
+    QObject::connect(bb, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+    right->addWidget(bb);
+    top->addLayout(right);
+
+    auto refresh = [&] {
+        // Vorschau so, wie es im Gegenlicht aussieht (Lithophane) bzw. als Hoehenbild
+        QImage pv = img.scaled(preview->size(), Qt::KeepAspectRatio, Qt::SmoothTransformation);
+        if (invert->isChecked()) pv.invertPixels();
+        preview->setPixmap(QPixmap::fromImage(pv));
+        const double w = width->value() + 2 * frame->value();
+        const double h = width->value() * (img.height() - 1) / std::max(1, img.width() - 1) + 2 * frame->value();
+        const double n = (w / res->value() + 1) * (h / res->value() + 1);
+        info->setText(QString::fromUtf8("Größe: %1 × %2 mm, Dicke %3–%4 mm\nca. %5 Tausend Dreiecke")
+                          .arg(QLocale().toString(w, 'f', 1), QLocale().toString(h, 'f', 1), QLocale().toString(tmin->value(), 'f', 1),
+                               QLocale().toString(tmax->value(), 'f', 1))
+                          .arg(static_cast<int>(2 * n / 1000)));
+    };
+    refresh();
+    for (QDoubleSpinBox* b : {width, tmin, tmax, frame, res, curve}) QObject::connect(b, &QDoubleSpinBox::valueChanged, &dlg, refresh);
+    QObject::connect(invert, &QCheckBox::toggled, &dlg, refresh);
+    if (dlg.exec() != QDialog::Accepted) return;
+    st.setValue("relief/breite", width->value());
+    st.setValue("relief/min", tmin->value());
+    st.setValue("relief/max", tmax->value());
+    st.setValue("relief/rahmen", frame->value());
+    st.setValue("relief/raster", res->value());
+    st.setValue("relief/biegung", curve->value());
+
+    fw::LithophaneOptions o;
+    o.mode = mode->currentIndex() == 0 ? fw::LithophaneOptions::Mode::Lithophane : fw::LithophaneOptions::Mode::Relief;
+    o.invert = invert->isChecked();
+    o.width = width->value();
+    o.minThickness = tmin->value();
+    o.maxThickness = tmax->value();
+    o.frame = frame->value();
+    o.resolution = res->value();
+    o.curveAngle = curve->value();
+    // Bild nur so fein wie das Raster abtasten
+    const int cols = std::max(2, std::min(img.width(), static_cast<int>(o.width / o.resolution) + 1));
+    const QImage small = img.scaled(cols, std::max(2, static_cast<int>(std::lround(static_cast<double>(cols) * img.height() / img.width()))),
+                                    Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+    std::vector<double> gray(static_cast<size_t>(small.width()) * static_cast<size_t>(small.height()));
+    for (int y = 0; y < small.height(); ++y) {
+        const uchar* line = small.constScanLine(y);
+        for (int x = 0; x < small.width(); ++x) gray[static_cast<size_t>(y) * static_cast<size_t>(small.width()) + static_cast<size_t>(x)] = line[x] / 255.0;
+    }
+    QApplication::setOverrideCursor(Qt::WaitCursor);
+    statusBar()->showMessage(QString::fromUtf8("Erzeuge Bild-Relief …"));
+    QApplication::processEvents();
+    TopoDS_Shape shape;
+    QString error;
+    try {
+        shape = fw::makeLithophane(gray, small.width(), small.height(), o);
+    } catch (const std::exception& e) {
+        error = QString::fromUtf8(e.what());
+    }
+    QApplication::restoreOverrideCursor();
+    statusBar()->clearMessage();
+    if (shape.IsNull()) {
+        QMessageBox::warning(this, "Bild-Relief", QString::fromUtf8("Das Relief konnte nicht erzeugt werden.\n%1").arg(error));
+        return;
+    }
+    const std::string source = QFileInfo(path).fileName().toStdString();
+    const std::string base = o.mode == fw::LithophaneOptions::Mode::Lithophane ? "Lithophane" : "Relief";
+    if (!m_docOpen) {
+        if (!maybeSave()) return;
+        exitPrintEnvironment();
+        m_doc.clear(QFileInfo(path).completeBaseName().toStdString());
+        m_filePath.clear();
+        m_slice = fw::SliceResult{};
+        resetHistory();
+        m_docOpen = true;
+        showModel();
+    }
+    m_doc.addFeature(std::make_shared<fw::ImportFeature>(m_doc.nextName(base), shape, source));
+    rebuild(true);
+    m_modified = true;
+    updateTitle();
+    m_view->fitAll();
 }
 
 // --- SpaceMouse -----------------------------------------------------------------------------
@@ -2221,10 +2379,13 @@ void MainWindow::buildRibbon()
     aImportRibbon->setToolTip(QString::fromUtf8("STEP- oder STL-Datei als Körper einfügen"));
     m_modelActions.push_back(aImportRibbon);
     m_docActions.push_back(aImportRibbon);
+    auto* aLitho = act(QString::fromUtf8("Bild-\nRelief"), Icon::Lithophane, {}, [this] { cmdLithophane(); });
+    aLitho->setToolTip(QString::fromUtf8("Lithophane oder Relief aus einem Foto: im Gegenlicht erscheint das Bild"));
+    m_modelActions.push_back(aLitho);
     auto* aHistory = act("Verlauf", Icon::History, {}, [this] { showHistory(); });
     aHistory->setToolTip(QString::fromUtf8("Verlauf: alle Arbeitsschritte als Liste, Doppelklick springt zu einem früheren Stand"));
     m_ribbon->addTab(makeRibbonPage({makePanel("Aktualisieren", {aUpdate}), makePanel("Verlauf", {aHistory}), makePanel("Parameter", {aParams, aVariants}), makePanel("Zeichnung", {aDrawing}),
-                                     makePanel("Einfügen", {aImportRibbon})}), "Verwalten");
+                                     makePanel("Einfügen", {aImportRibbon, aLitho})}), "Verwalten");
     m_ribbon->addTab(makeRibbonPage({makePanel("Darstellung", {m_styleShaded, m_styleEdges, m_styleWire, aPersp}),
                                      makePanel("Navigieren", {aPan, aZoom, aOrbit, aFit, aPrev, aHome}),
                                      makePanel("Ansichten", {aTop, aFront, aRight}),

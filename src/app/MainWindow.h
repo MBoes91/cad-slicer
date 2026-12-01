@@ -321,6 +321,7 @@ private:
     void cmdCalibrate();
     void cmdCost();
     void cmdSpaceMouse();
+    void cmdLithophane();
     QString gcodeBaseName();
     void cmdSaveToSd();
     bool cmdPrinterSetup();

@@ -760,6 +760,23 @@ void paint(Icon kind, QPainter& p)
         p.drawLine(QPointF(46, 46), QPointF(52, 49));
         break;
     }
+    case Icon::Lithophane: {
+        // Bilderrahmen mit Landschaft, von hinten beleuchtet (Verlauf)
+        QLinearGradient sky(QPointF(0, 10), QPointF(0, 50));
+        sky.setColorAt(0, QColor(255, 236, 190));
+        sky.setColorAt(1, QColor(214, 170, 110));
+        p.setPen(QPen(kInk, kPen));
+        p.setBrush(QColor(196, 150, 96));
+        p.drawRoundedRect(QRectF(6, 8, 52, 46), 3, 3);
+        p.setBrush(sky);
+        p.drawRect(QRectF(12, 14, 40, 34));
+        p.setPen(Qt::NoPen);
+        p.setBrush(QColor(255, 250, 225));
+        p.drawEllipse(QPointF(42, 23), 4.5, 4.5);
+        p.setBrush(QColor(120, 80, 44));
+        p.drawPolygon(QPolygonF({QPointF(12, 48), QPointF(24, 30), QPointF(32, 40), QPointF(38, 34), QPointF(52, 48)}));
+        break;
+    }
     case Icon::SpaceMouse: {
         // 3D-Maus: flacher Sockel, Kappe darauf, Drehpfeil darueber
         p.setPen(QPen(kInk, kPen));

@@ -34,6 +34,7 @@
 #include "core/Zip.h"
 #include "core/ThreeMF.h"
 #include "core/SpaceMouseHid.h"
+#include "core/Lithophane.h"
 #include <BRepBuilderAPI_Transform.hxx>
 
 #include <BRepGProp.hxx>
@@ -785,6 +786,40 @@ static void testStandardParts()
         std::printf("Muttertasche: %.2f mm3 entfernt (erwartet %.2f)\n", v0 - volume(doc.body()), expect);
         CHECK(std::abs(v0 - volume(doc.body()) - expect) < 0.5);
     }
+}
+
+static void testLithophane()
+{
+    // 4 x 2 Pixel: links schwarz, rechts weiss
+    const std::vector<double> img = {0, 0, 1, 1, 0, 0, 1, 1};
+    fw::LithophaneOptions o;
+    o.width = 40;
+    o.frame = 0;
+    o.resolution = 1.0;
+    int tris = 0;
+    const TopoDS_Shape s = fw::makeLithophane(img, 4, 2, o, &tris);
+    BRepCheck_Analyzer ana(s);
+    const double vol = volume(s);
+    // Breite 40, Hoehe 40/3, Dicke zwischen 0,8 und 3: links dick, rechts duenn
+    std::printf("Lithophane: %d Dreiecke, Volumen %.1f mm³, gueltig %d\n", tris, vol, ana.IsValid() ? 1 : 0);
+    CHECK(vol > 40 * 13.33 * 0.8 && vol < 40 * 13.33 * 3.0);
+    Bnd_Box bb;
+    BRepBndLib::Add(s, bb);
+    double x0, y0, z0, x1, y1, z1;
+    bb.Get(x0, y0, z0, x1, y1, z1);
+    CHECK(std::abs(x1 - x0 - 40) < 0.01 && std::abs(z0) < 0.01 && std::abs(z1 - 3.0) < 0.01);
+    // Mit Rahmen und gebogen: weiterhin geschlossen (positives Volumen) und slicebar
+    o.frame = 3;
+    o.curveAngle = 90;
+    const TopoDS_Shape c = fw::makeLithophane(img, 4, 2, o);
+    CHECK(volume(c) > 0);
+    CHECK(fw::slice(c, fw::PrinterProfile{}).ok);
+    // Relief: hell = hoch
+    o.mode = fw::LithophaneOptions::Mode::Relief;
+    o.curveAngle = 0;
+    o.frame = 0;
+    const TopoDS_Shape r = fw::makeLithophane(img, 4, 2, o);
+    CHECK(std::abs(volume(r) - vol) < 1.0); // symmetrisches Bild: gleiches Volumen
 }
 
 static void testVaseMode()
@@ -2816,6 +2851,7 @@ int main()
     testThreeMF();
     testSpaceMouse();
     testVaseMode();
+    testLithophane();
     testAutoOrient();
     testPlacement();
     testSplit();

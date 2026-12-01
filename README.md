@@ -65,6 +65,7 @@ Technik: C++17, Qt 6 (Oberfläche), OpenCascade (CAD-Kernel), Clipper (2D-Polygo
 - Automatische Stützen (überall oder nur vom Druckbett) mit Überhangwinkel, Dichte und Abständen
 - Baumstützen (Druckeinstellungen › Stützen › Stützenart: Baum): dünne Äste unter Überhängen, die nach unten zu Stämmen zusammenwachsen und dem Teil ausweichen; Astwinkel, Astspitze und Stammdurchmesser einstellbar
 - Vasenmodus (Druckeinstellungen › Wände): nach den Bodenschichten nur die Außenwand als durchgehende Spirale, Z steigt stetig – keine Naht
+- Bild-Relief / Lithophane (Verwalten › Einfügen): aus einem Foto eine Platte, die im Gegenlicht das Bild zeigt, oder ein Relief; Dicke, Rahmen, Raster und Biegung (z. B. Lampenschirm) einstellbar
 - Linear/Pressure Advance (Druckeinstellungen › Rückzug): Marlin M900 K oder Klipper SET_PRESSURE_ADVANCE, auch als Höhen-Ereignis; Kalibrierturm unter Prüfen › Kalibrieren › Linear Advance
 - Kostenrechnung (3D-Druck › Kosten): Filament, Strom (Leistung × Strompreis), Verschleiß je Stunde und Aufschlag, Summe und Preis je Teil; Werte im Druckprofil speicherbar
 - 3MF: öffnen und importieren (auch mehrere Objekte, Farben, Teilmodelle wie bei Bambu/Orca) und exportieren (Datei › Exportieren oder G-Code-Menü) samt Farben und Druckprofil; Einstellungen aus PrusaSlicer- und Orca/Bambu-Projekten werden auf Wunsch übernommen
