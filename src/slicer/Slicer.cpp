@@ -14,6 +14,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <map>
 #include <iomanip>
 #include <sstream>
 
@@ -595,6 +596,153 @@ std::vector<double> adaptiveTops(const std::vector<Triangle>& tris, double sizeZ
     return tops;
 }
 
+// --- Baumstuetzen ----------------------------------------------------------------
+struct TreeNode {
+    double x, y, r;
+};
+
+Path circlePath(double x, double y, double r)
+{
+    Path p;
+    const int seg = std::max(8, std::min(32, static_cast<int>(r * 8)));
+    for (int k = 0; k < seg; ++k) {
+        const double a = 2 * M_PI * k / seg;
+        p.emplace_back(std::llround((x + r * std::cos(a)) * kScale), std::llround((y + r * std::sin(a)) * kScale));
+    }
+    return p;
+}
+
+bool insidePaths(const Paths& ps, double x, double y)
+{
+    const IntPoint q(std::llround(x * kScale), std::llround(y * kScale));
+    int inside = 0;
+    for (const auto& p : ps) {
+        const int r = ClipperLib::PointInPolygon(q, p);
+        if (r == 0) continue;
+        inside += ClipperLib::Orientation(p) ? 1 : -1;
+    }
+    return inside > 0;
+}
+
+// Naechster Punkt auf dem Rand der Flaechen (mm)
+bool nearestOnBoundary(const Paths& ps, double x, double y, double& ox, double& oy)
+{
+    double best = 1e100;
+    for (const auto& p : ps)
+        for (size_t i = 0; i < p.size(); ++i) {
+            const double ax = p[i].X / kScale, ay = p[i].Y / kScale;
+            const double bx = p[(i + 1) % p.size()].X / kScale, by = p[(i + 1) % p.size()].Y / kScale;
+            const double dx = bx - ax, dy = by - ay;
+            const double l2 = dx * dx + dy * dy;
+            double t = l2 > 0 ? ((x - ax) * dx + (y - ay) * dy) / l2 : 0;
+            t = std::clamp(t, 0.0, 1.0);
+            const double px = ax + t * dx, py = ay + t * dy;
+            const double d = (px - x) * (px - x) + (py - y) * (py - y);
+            if (d < best) { best = d; ox = px; oy = py; }
+        }
+    return best < 1e99;
+}
+
+// Stuetzflaechen je Schicht als Baum: Kontaktpunkte unter den Ueberhaengen, Aeste wachsen nach unten
+// zusammen, weichen dem Teil aus und enden auf dem Bett (oder auf dem Teil, wenn erlaubt).
+std::vector<Paths> treeSupport(const std::vector<Paths>& overhang, const std::vector<Paths>& region,
+                               const std::vector<Paths>& below, const std::vector<double>& heights,
+                               const PrinterProfile& pp, bool plateOnly, size_t gap)
+{
+    const size_t n = region.size();
+    std::vector<Paths> out(n);
+    std::vector<TreeNode> nodes;
+    const double tipR = std::max(0.2, pp.treeTipDiameter / 2);
+    const double maxR = std::max(tipR, pp.treeMaxDiameter / 2);
+    const double tanA = std::tan(std::clamp(pp.treeBranchAngle, 5.0, 80.0) * M_PI / 180.0);
+    const double grid = std::max(2.0, 4.0 * tipR + 1.5);
+    const double xy = pp.supportXYDistance;
+    for (size_t jj = n; jj-- > 0;) {
+        // neue Kontaktpunkte und Dach (volle Flaeche direkt unter dem Ueberhang)
+        const size_t src = jj + 1 + gap;
+        if (src < n && !overhang[src].empty()) {
+            out[jj] = boolean(out[jj], overhang[src], ClipperLib::ctUnion);
+            for (const auto& poly : overhang[src]) {
+                if (!ClipperLib::Orientation(poly)) continue;
+                ClipperLib::cInt x0 = poly[0].X, x1 = x0, y0 = poly[0].Y, y1 = y0;
+                for (const auto& v : poly) { x0 = std::min(x0, v.X); x1 = std::max(x1, v.X); y0 = std::min(y0, v.Y); y1 = std::max(y1, v.Y); }
+                const double gx0 = std::floor(x0 / kScale / grid) * grid, gy0 = std::floor(y0 / kScale / grid) * grid;
+                bool any = false;
+                for (double gx = gx0; gx <= x1 / kScale; gx += grid)
+                    for (double gy = gy0; gy <= y1 / kScale; gy += grid)
+                        if (insidePaths(overhang[src], gx, gy)) { nodes.push_back({gx, gy, tipR}); any = true; }
+                if (!any) {
+                    // kleine Flaeche: Mitte des Rahmens bzw. erster Punkt
+                    const double cx = (x0 + x1) / 2.0 / kScale, cy = (y0 + y1) / 2.0 / kScale;
+                    if (insidePaths(overhang[src], cx, cy)) nodes.push_back({cx, cy, tipR});
+                    else nodes.push_back({poly[0].X / kScale, poly[0].Y / kScale, tipR});
+                }
+            }
+        }
+        if (nodes.empty()) continue;
+        const double step = heights[jj] * tanA;
+        // zusammenwachsen: zum naechsten Nachbarn ziehen, bei Beruehrung vereinen
+        std::vector<bool> dead(nodes.size(), false);
+        for (size_t a = 0; a < nodes.size(); ++a) {
+            if (dead[a]) continue;
+            double best = 1e100;
+            size_t bi = a;
+            for (size_t b = 0; b < nodes.size(); ++b) {
+                if (b == a || dead[b]) continue;
+                const double d = std::hypot(nodes[b].x - nodes[a].x, nodes[b].y - nodes[a].y);
+                if (d < best) { best = d; bi = b; }
+            }
+            if (bi == a) continue;
+            TreeNode& A = nodes[a];
+            TreeNode& B = nodes[bi];
+            if (best <= std::max(step, 0.5 * (A.r + B.r))) {
+                const double wa = A.r * A.r, wb = B.r * B.r;
+                A.x = (A.x * wa + B.x * wb) / (wa + wb);
+                A.y = (A.y * wa + B.y * wb) / (wa + wb);
+                A.r = std::min(maxR, std::sqrt(wa + wb));
+                dead[bi] = true;
+            } else if (best < 20.0) {
+                const double t = std::min(step, best / 2) / best;
+                A.x += (B.x - A.x) * t;
+                A.y += (B.y - A.y) * t;
+            }
+        }
+        std::vector<TreeNode> next;
+        // Ausweichbereiche nach Radius (0,5 mm Stufen) zwischenspeichern
+        std::map<int, Paths> avoidCache;
+        const Paths& obstacle = plateOnly ? below[jj] : region[jj];
+        Paths obstacleAll = plateOnly ? boolean(below[jj], region[jj], ClipperLib::ctUnion) : region[jj];
+        for (size_t a = 0; a < nodes.size(); ++a) {
+            if (dead[a]) continue;
+            TreeNode nd = nodes[a];
+            nd.r = std::min(maxR, nd.r + heights[jj] * 0.05);
+            if (!plateOnly && insidePaths(region[jj], nd.x, nd.y)) continue; // steht auf dem Teil
+            const int key = static_cast<int>(std::ceil(nd.r * 2));
+            auto it = avoidCache.find(key);
+            if (it == avoidCache.end()) it = avoidCache.emplace(key, offset(obstacleAll, xy + key / 2.0)).first;
+            if (insidePaths(it->second, nd.x, nd.y)) {
+                double ox, oy;
+                if (nearestOnBoundary(it->second, nd.x, nd.y, ox, oy)) {
+                    const double dx = ox - nd.x, dy = oy - nd.y, d = std::hypot(dx, dy);
+                    if (d > 1e-9) { nd.x = ox + dx / d * 0.05; nd.y = oy + dy / d * 0.05; }
+                }
+                // eingeschlossen (nur vom Bett): Ast aufgeben
+                if (plateOnly && insidePaths(obstacle, nd.x, nd.y)) continue;
+            }
+            next.push_back(nd);
+        }
+        nodes.swap(next);
+        Paths circles;
+        for (const auto& nd : nodes) circles.push_back(circlePath(nd.x, nd.y, nd.r));
+        if (!circles.empty()) {
+            Paths u = boolean(circles, Paths{}, ClipperLib::ctUnion);
+            out[jj] = boolean(out[jj], u, ClipperLib::ctUnion);
+        }
+        out[jj] = boolean(out[jj], offset(region[jj], xy), ClipperLib::ctDifference);
+    }
+    return out;
+}
+
 } // namespace
 
 struct Cancelled {};
@@ -816,7 +964,16 @@ SliceResult sliceImpl(const TopoDS_Shape& bodyIn, const PrinterProfile& pp, cons
             std::vector<Paths> below(n);
             for (size_t j = 1; j < n; ++j)
                 below[j] = boolean(below[j - 1], geom[j - 1], ClipperLib::ctUnion);
-            for (size_t jj = n; jj-- > 0;) {
+            if (pp.supportType == 1) {
+                report(0.40);
+                support = treeSupport(overhang, region, below, heights, pp, mode == SupportMode::BuildPlateOnly, gap);
+                for (size_t jj = 0; jj < n; ++jj) {
+                    const double zMid = tops[jj] - heights[jj] / 2;
+                    const Paths blocked = roleFootprint(PrintModifier::Role::SupportBlocker, zMid);
+                    if (!blocked.empty()) support[jj] = boolean(support[jj], blocked, ClipperLib::ctDifference);
+                }
+            }
+            for (size_t jj = n; pp.supportType != 1 && jj-- > 0;) {
                 report(0.35 + 0.15 * static_cast<double>(n - jj) / static_cast<double>(n));
                 const size_t src = jj + 1 + gap;
                 if (src < n && !overhang[src].empty())
@@ -992,6 +1149,16 @@ SliceResult sliceImpl(const TopoDS_Shape& bodyIn, const PrinterProfile& pp, cons
         // --- Stuetzen fuellen (Linien in gleicher Richtung, damit sie sich stapeln)
         for (size_t i = 0; i < n; ++i) {
             if (support[i].empty()) continue;
+            if (pp.supportType == 1) {
+                // Baum: Aussenkontur jedes Asts, innen duenn gefuellt
+                for (const auto& p : offset(support[i], -w / 2)) {
+                    if (std::abs(ClipperLib::Area(p)) / (kScale * kScale) < 0.05) continue;
+                    res.layers[i].paths.push_back({PathType::Support, toPoly(p), true});
+                }
+                for (auto& l : lineFill(offset(support[i], -w), w / std::max(0.05, pp.supportDensity), 0.0))
+                    res.layers[i].paths.push_back({PathType::Support, std::move(l), false});
+                continue;
+            }
             for (auto& l : lineFill(support[i], w / std::max(0.05, pp.supportDensity), 0.0))
                 res.layers[i].paths.push_back({PathType::Support, std::move(l), false});
         }

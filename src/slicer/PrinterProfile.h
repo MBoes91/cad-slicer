@@ -155,6 +155,10 @@ struct PrinterProfile {
     int supportZGapLayers = 1;
     double supportSpeed = 50.0;
     double supportMinArea = 1.0;       // mm2
+    int supportType = 0;               // 0 = Linien, 1 = Baum
+    double treeBranchAngle = 40.0;     // Grad von der Senkrechten, so schraeg duerfen Aeste laufen
+    double treeTipDiameter = 1.0;      // mm, Astspitze unter dem Ueberhang
+    double treeMaxDiameter = 8.0;      // mm, dickster Stamm
 
     // Glaetten (Ironing): Oberseiten mit der heissen Duese und wenig Material nachfahren
     int ironingMode = static_cast<int>(IroningMode::Off);

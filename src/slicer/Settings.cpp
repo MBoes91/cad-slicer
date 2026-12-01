@@ -207,6 +207,13 @@ const std::vector<SettingDef>& settingDefs()
         D("support_speed", "Stützen", "Geschwindigkeit Stützen", &P::supportSpeed, 5, 200, "mm/s", true),
         D("support_min_area", "Stützen", "Kleinste Stützfläche", &P::supportMinArea, 0, 50, "mm²", true,
           "Kleinere Überhangflächen werden nicht gestützt."),
+        C("support_type", "Stützen", "Stützenart", &P::supportType, {"Linien", "Baum"}, false,
+          "Baum: dünne Äste unter dem Überhang, die nach unten zu Stämmen zusammenwachsen und dem Teil ausweichen. "
+          "Spart Material und lässt sich leichter entfernen."),
+        D("tree_branch_angle", "Stützen", "Astwinkel (Baum)", &P::treeBranchAngle, 10, 70, "°", true,
+          "So schräg dürfen Äste laufen, um zusammenzuwachsen oder dem Teil auszuweichen."),
+        D("tree_tip_diameter", "Stützen", "Astspitze (Baum)", &P::treeTipDiameter, 0.4, 5, "mm", true),
+        D("tree_max_diameter", "Stützen", "Stammdurchmesser max. (Baum)", &P::treeMaxDiameter, 2, 20, "mm", true),
 
         C("ironing", "Glätten", "Oberseiten glätten", &P::ironingMode, {"Aus", "Alle Oberseiten", "Nur oberste Fläche"}, false,
           "Fährt Oberseiten nach dem Drucken noch einmal mit der heißen Düse und sehr wenig Material in engen Bahnen ab. "

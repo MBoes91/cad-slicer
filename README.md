@@ -63,6 +63,7 @@ Technik: C++17, Qt 6 (Oberfläche), OpenCascade (CAD-Kernel), Clipper (2D-Polygo
 - Höhen-Ereignisse: Pause (Kopf parken, M0), Filamentwechsel (M600), Düsen-/Betttemperatur, Lüfter,
   Geschwindigkeit, Fluss oder eigener G-Code ab einer Höhe; direkt aus der Schichtvorschau einfügbar
 - Automatische Stützen (überall oder nur vom Druckbett) mit Überhangwinkel, Dichte und Abständen
+- Baumstützen (Druckeinstellungen › Stützen › Stützenart: Baum): dünne Äste unter Überhängen, die nach unten zu Stämmen zusammenwachsen und dem Teil ausweichen; Astwinkel, Astspitze und Stammdurchmesser einstellbar
 - Brücken erkennen: Flächen über Luft werden in einem Zug von Auflage zu Auflage gedruckt (Richtung automatisch, eigene Geschwindigkeit, Lüfter und Fluss), in der Vorschau blau
 - Überhänge: Wandabschnitte, die steiler als der eingestellte Winkel (Standard 45°) überstehen, werden langsamer und mit voller Kühlung gedruckt, in der Vorschau gelb
 - Glätten (Ironing): Oberseiten werden mit der heißen Düse und wenig Material (Standard 12 %) in 0,1-mm-Bahnen nachgefahren, wahlweise alle Oberseiten oder nur die oberste Fläche

@@ -990,6 +990,30 @@ static void testSupports()
     for (const auto& tp : r.layers[50].paths)
         if (tp.type == fw::PathType::Support)
             for (const auto& v : tp.points) CHECK(v.x < 105.0 - 0.5 || v.x > 115.0 + 0.5);
+
+    // Baumstuetzen: Dach unter der Platte, Stamm bis aufs Bett, nie in der Saeule, weniger Material
+    auto supportLen = [](const fw::SliceResult& res) {
+        double len = 0;
+        for (const auto& L : res.layers)
+            for (const auto& tp : L.paths) {
+                if (tp.type != fw::PathType::Support) continue;
+                for (size_t i = 1; i < tp.points.size(); ++i)
+                    len += std::hypot(tp.points[i].x - tp.points[i - 1].x, tp.points[i].y - tp.points[i - 1].y);
+            }
+        return len;
+    };
+    p.supportType = 1;
+    fw::SliceResult t = fw::slice(doc.body(), p);
+    CHECK(t.ok);
+    CHECK(countSupport(t, 0) > 0);
+    CHECK(countSupport(t, 88) > 0);
+    CHECK(countSupport(t, 95) == 0);
+    for (size_t li : {size_t(10), size_t(50), size_t(80)})
+        for (const auto& tp : t.layers[li].paths)
+            if (tp.type == fw::PathType::Support)
+                for (const auto& v : tp.points) CHECK(v.x < 105.0 - 0.5 || v.x > 115.0 + 0.5);
+    std::printf("Stuetzen: Linien %.0f mm, Baum %.0f mm\n", supportLen(r), supportLen(t));
+    CHECK(supportLen(t) < supportLen(r));
 }
 
 static void testFileRoundtrip()
