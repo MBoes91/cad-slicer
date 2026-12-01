@@ -9,6 +9,7 @@
 #include "app/ToolpathPreview.h"
 #include "app/CheckPreview.h"
 #include "app/PrinterLink.h"
+#include "app/PrinterMonitor.h"
 #include "slicer/Calibration.h"
 #include "slicer/Cost.h"
 #include "core/ThreeMF.h"
@@ -323,6 +324,21 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent)
         m_progressBar->setValue(static_cast<int>(m_sliceProgress.load() * 100));
     });
 
+    // Druckermonitor (Kamera und Live-Status), rechts andockbar
+    m_monitor = new PrinterMonitor(m_printer);
+    m_monitorDock = new QDockWidget(QString::fromUtf8("Druckermonitor"), this);
+    m_monitorDock->setObjectName("Druckermonitor");
+    m_monitorDock->setWidget(m_monitor);
+    m_monitorDock->setFeatures(QDockWidget::DockWidgetMovable | QDockWidget::DockWidgetFloatable | QDockWidget::DockWidgetClosable);
+    addDockWidget(Qt::RightDockWidgetArea, m_monitorDock);
+    m_monitorDock->hide();
+    connect(m_monitorDock, &QDockWidget::visibilityChanged, this, [this](bool on) { m_monitor->setActive(on); });
+    connect(m_monitor, &PrinterMonitor::setupRequested, this, [this] { if (cmdPrinterSetup()) m_monitor->reconnect(); });
+    connect(m_monitor, &PrinterMonitor::message, this, [this](const QString& t) { statusBar()->showMessage(t, 8000); });
+    connect(m_monitor, &PrinterMonitor::printFinished, this, [this](const QString& file) {
+        statusBar()->showMessage(QString::fromUtf8("Druck fertig: %1").arg(file));
+        QApplication::alert(this);
+    });
     buildRibbon();
     buildBrowser();
     buildFileMenu();
@@ -1807,13 +1823,17 @@ void MainWindow::buildRibbon()
         menu->addAction(QString::fromUtf8("Als 3MF-Projekt speichern (für andere Slicer) …"), this, [this] { cmdExport3mf(); });
         menu->addSeparator();
         menu->addAction(QString::fromUtf8("Druckerverbindung einrichten …"), this, [this] { cmdPrinterSetup(); });
-        menu->addAction(QString::fromUtf8("Druckerstatus abfragen"), this, [this] { m_printPoll->start(5000); pollPrinter(); });
+        menu->addAction(makeIcon(Icon::Monitor), QString::fromUtf8("Druckermonitor (Kamera, Live-Status)"), this, [this] { m_monitorDock->show(); m_monitorDock->raise(); });
         aSave->setMenu(menu);
     }
     auto* aSettings = act("Druckein-\nstellungen", Icon::Settings, {}, [this] { cmdPrintSettings(); });
     auto* aCalibrate = act("Kalibrieren", Icon::Calibrate, {}, [this] { cmdCalibrate(); });
     aCalibrate->setToolTip(QString::fromUtf8("Kalibrier-Assistent: Temperaturturm, Rückzugstest, Flusstest und E-Schritte – das Ergebnis direkt ins Profil übernehmen"));
     auto* aExitPrint = act("3D-Druck\nbeenden", Icon::Close, {}, [this] { exitPrintEnvironment(); });
+    auto* aMonitor = m_monitorDock->toggleViewAction();
+    aMonitor->setText(QString::fromUtf8("Drucker-\nmonitor"));
+    aMonitor->setIcon(makeIcon(Icon::Monitor));
+    aMonitor->setToolTip(QString::fromUtf8("Druckermonitor: Kamerabild, Fortschritt, Schicht und Temperaturen live; Druck anhalten oder abbrechen"));
     auto* aCost = act("Kosten", Icon::Cost, {}, [this] { cmdCost(); });
     aCost->setToolTip(QString::fromUtf8("Kostenrechnung: Filament, Strom und Verschleiß für diesen Druck und je Teil"));
     m_actExitPrint = aExitPrint; m_actSlice = aSlice; m_actSaveGcode = aSave;
@@ -2054,7 +2074,7 @@ void MainWindow::buildRibbon()
     m_docActions.push_back(aSaveAll);
     m_printPage = makeRibbonPage({printerPanel, splitPanel, makePanel("Ausrichten", {aPlace, aLayFlat}),
                                   makePanel("Modifikatoren", {aZone, aEnforce, aBlock}),
-                                  makePanel("Ergebnis", {m_previewAction, aSave, aCost}), layerPanel,
+                                  makePanel("Ergebnis", {m_previewAction, aSave, aCost, aMonitor}), layerPanel,
                                   makePanel("Beenden", {aExitPrint})}, true);
     m_ribbon->addTab(m_printPage, "3D-Druck");
 
@@ -4746,6 +4766,10 @@ bool MainWindow::cmdPrinterSetup()
     form->addRow("Art", kind);
     form->addRow("Adresse", url);
     form->addRow(QString::fromUtf8("API-Schlüssel"), key);
+    auto* cam = new QLineEdit(cfg.cameraUrl);
+    cam->setPlaceholderText(QString::fromUtf8("automatisch (z. B. /webcam/?action=snapshot)"));
+    cam->setToolTip(QString::fromUtf8("Adresse eines Kamera-Einzelbilds. Leer lassen: FormWerk fragt OctoPrint bzw. Moonraker nach der Kamera."));
+    form->addRow("Kamera", cam);
     auto* hint = new QLabel(QString::fromUtf8(
         "Der Ender 3 V2 hat kein WLAN. Mit einem Raspberry Pi und OctoPrint (oder Klipper mit Moonraker) am USB-Anschluss "
         "kann FormWerk den G-Code direkt schicken und den Fortschritt anzeigen. Der Schlüssel bleibt nur auf diesem Rechner."));
@@ -4765,6 +4789,7 @@ bool MainWindow::cmdPrinterSetup()
         c.kind = static_cast<PrinterLink::Kind>(kind->currentData().toInt());
         c.url = url->text();
         c.apiKey = key->text();
+        c.cameraUrl = cam->text();
         return c;
     };
     auto* probe = new PrinterLink(&dlg);
@@ -4815,6 +4840,7 @@ void MainWindow::cmdSendToPrinter()
         if (start) {
             m_printPoll->start(5000);
             pollPrinter();
+            m_monitorDock->show();
         }
     });
 }

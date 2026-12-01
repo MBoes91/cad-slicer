@@ -326,6 +326,8 @@ private:
     void cmdSendToPrinter();
     void pollPrinter();
     class PrinterLink* m_printer = nullptr;
+    class PrinterMonitor* m_monitor = nullptr;
+    QDockWidget* m_monitorDock = nullptr;
     QTimer* m_printPoll = nullptr;
     QLabel* m_printerStatus = nullptr;
     void runPrintCheck();

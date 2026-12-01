@@ -99,6 +99,7 @@ if(FORMWERK_BUILD_APP)
     src/app/ToolpathPreview.cpp
     src/app/CheckPreview.cpp
     src/app/PrinterLink.cpp
+    src/app/PrinterMonitor.cpp
     src/app/DrawingView.cpp
     src/app/AssemblyWindow.cpp
     src/app/PartLibrary.cpp

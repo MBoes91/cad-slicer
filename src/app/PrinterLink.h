@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QByteArray>
+#include <QImage>
 #include <QObject>
 #include <QString>
 #include <QStringList>
@@ -21,6 +22,7 @@ public:
         Kind kind = Kind::None;
         QString url;     // z. B. http://octopi.local
         QString apiKey;  // nur OctoPrint
+        QString cameraUrl; // Schnappschuss-Adresse der Kamera; leer = automatisch vom Drucker erfragen
     };
     struct Status {
         bool ok = false;
@@ -30,7 +32,14 @@ public:
         int secondsLeft = -1;
         QString file;
         QString error;
+        // Live-Werte (soweit der Drucker sie liefert; < 0 = unbekannt)
+        double toolTemp = -1, toolTarget = 0;
+        double bedTemp = -1, bedTarget = 0;
+        double z = -1;
+        int layer = -1, layers = -1;
+        int secondsElapsed = -1;
     };
+    enum class Command { Pause, Resume, Cancel };
 
     explicit PrinterLink(QObject* parent = nullptr);
 
@@ -48,6 +57,14 @@ public:
     void upload(const QByteArray& gcode, const QString& fileName, bool startPrint,
                 std::function<void(bool ok, QString message)> done);
     void status(std::function<void(Status)> done);
+    // Druck anhalten, fortsetzen oder abbrechen
+    void command(Command c, std::function<void(bool ok, QString message)> done);
+    // Schnappschuss-Adresse der Kamera (eingestellt oder vom Drucker gemeldet), leer = keine Kamera
+    void cameraUrl(std::function<void(QString url)> done);
+    // Einzelbild der Kamera holen
+    void snapshot(const QString& url, std::function<void(QImage image, QString error)> done);
+    // Relativen oder auf "localhost" zeigenden Kamerapfad auf die Druckeradresse beziehen
+    QString resolveUrl(const QString& url) const;
 
 private:
     QNetworkRequest request(const QString& path) const;

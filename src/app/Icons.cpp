@@ -760,6 +760,31 @@ void paint(Icon kind, QPainter& p)
         p.drawLine(QPointF(46, 46), QPointF(52, 49));
         break;
     }
+    case Icon::Monitor: {
+        // Bildschirm mit Kamerabild (Teil auf dem Bett) und Fortschrittsbalken, Kamera oben rechts
+        p.setPen(QPen(kInk, kPen));
+        p.setBrush(QColor(40, 46, 56));
+        p.drawRoundedRect(QRectF(4, 12, 46, 36), 4, 4);
+        p.setPen(Qt::NoPen);
+        p.setBrush(QColor(92, 104, 122));
+        p.drawRect(QRectF(9, 34, 36, 4));               // Druckbett
+        p.setBrush(QColor(236, 150, 60));
+        p.drawRect(QRectF(20, 24, 14, 10));             // Druckteil
+        p.setBrush(QColor(200, 206, 216));
+        p.drawRect(QRectF(23, 17, 8, 4));               // Duese
+        p.setBrush(QColor(70, 170, 95));
+        p.drawRect(QRectF(9, 41, 24, 3));               // Fortschritt
+        p.setBrush(QColor(120, 130, 146));
+        p.drawRect(QRectF(33, 41, 12, 3));
+        p.setPen(QPen(kInk, kPen));
+        p.setBrush(QColor(246, 248, 252));
+        p.drawEllipse(QPointF(50, 14), 10, 10);
+        p.setBrush(QColor(36, 86, 160));
+        p.drawEllipse(QPointF(50, 14), 4.5, 4.5);
+        p.drawLine(QPointF(27, 48), QPointF(27, 56));
+        p.drawLine(QPointF(18, 56), QPointF(36, 56));
+        break;
+    }
     case Icon::Cost: {
         // Filamentrolle mit Euro-Muenze davor
         p.setPen(QPen(kInk, kPen));
