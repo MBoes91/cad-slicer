@@ -1,6 +1,13 @@
 #include "core/PrintPlacement.h"
 
+#include <BRepAdaptor_Surface.hxx>
 #include <BRepBndLib.hxx>
+#include <BRepGProp.hxx>
+#include <GProp_GProps.hxx>
+#include <TopExp_Explorer.hxx>
+#include <TopoDS.hxx>
+#include <BRep_Tool.hxx>
+#include <vector>
 #include <BRepBuilderAPI_Transform.hxx>
 #include <Bnd_Box.hxx>
 #include <gp_Quaternion.hxx>
@@ -108,6 +115,44 @@ PrintPlacement layFlat(const PrintPlacement& p, const gp_Dir& n)
 {
     const gp_Quaternion lay(gp_Vec(n), gp_Vec(0, 0, -1));
     return fromQuat(p, lay * toQuat(p));
+}
+
+PrintPlacement autoOrient(const TopoDS_Shape& shape)
+{
+    struct Cand { gp_Dir n; double level; double area; };
+    std::vector<Cand> cands;
+    for (TopExp_Explorer ex(shape, TopAbs_FACE); ex.More(); ex.Next()) {
+        const TopoDS_Face f = TopoDS::Face(ex.Current());
+        BRepAdaptor_Surface su(f);
+        if (su.GetType() != GeomAbs_Plane) continue;
+        gp_Dir n = su.Plane().Axis().Direction();
+        if (f.Orientation() == TopAbs_REVERSED) n.Reverse();
+        const double level = gp_Vec(su.Plane().Location().XYZ()).Dot(gp_Vec(n));
+        GProp_GProps g;
+        BRepGProp::SurfaceProperties(f, g);
+        bool merged = false;
+        for (auto& c : cands)
+            if (c.n.Angle(n) < 1e-3 && std::abs(c.level - level) < 1e-3) { c.area += g.Mass(); merged = true; break; }
+        if (!merged) cands.push_back({n, level, g.Mass()});
+    }
+    PrintPlacement best;
+    if (cands.empty()) return best;
+    double bestScore = -1e100;
+    for (const auto& c : cands) {
+        // nur Flaechen, die aussen liegen (Ebene ist Teil der Huelle in Richtung n)
+        double maxLevel = -1e100;
+        for (TopExp_Explorer vx(shape, TopAbs_VERTEX); vx.More(); vx.Next())
+            maxLevel = std::max(maxLevel, gp_Vec(BRep_Tool::Pnt(TopoDS::Vertex(vx.Current())).XYZ()).Dot(gp_Vec(c.n)));
+        if (c.level < maxLevel - 0.05) continue;
+        const PrintPlacement pl = layFlat(PrintPlacement{}, c.n);
+        Bnd_Box pb;
+        BRepBndLib::Add(placeForPrint(shape, pl), pb);
+        double a0, b0, c0, a1, b1, c1;
+        pb.Get(a0, b0, c0, a1, b1, c1);
+        const double score = c.area - 0.01 * (c1 - c0);
+        if (score > bestScore) { bestScore = score; best = pl; }
+    }
+    return best;
 }
 
 PrintPlacement rotateBy(const PrintPlacement& p, int axis, double degrees)

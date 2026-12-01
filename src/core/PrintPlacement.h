@@ -28,6 +28,9 @@ std::vector<PrintModifier> placeModifiers(const std::vector<PrintModifier>& mods
                                           const TopoDS_Shape& shape);
 // Neue Lage, in der eine Flaeche mit der (bereits gedrehten) Normalen n nach unten zeigt
 PrintPlacement layFlat(const PrintPlacement& p, const gp_Dir& n);
+// Druckgerechte Lage automatisch: auf die groesste ebene Auflage (Flaechen gleicher Normale
+// in derselben Ebene zusammengezaehlt), bei Gleichstand die niedrigere Lage
+PrintPlacement autoOrient(const TopoDS_Shape& shape);
 // Zusaetzliche Drehung um eine feste Achse (0 = X, 1 = Y, 2 = Z)
 PrintPlacement rotateBy(const PrintPlacement& p, int axis, double degrees);
 

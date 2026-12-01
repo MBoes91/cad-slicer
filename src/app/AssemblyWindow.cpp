@@ -25,6 +25,7 @@
 #include <QComboBox>
 #include <QThread>
 #include <QSignalBlocker>
+#include <QSpinBox>
 #include <QApplication>
 #include <QButtonGroup>
 #include <QCheckBox>
@@ -153,6 +154,8 @@ void AssemblyWindow::buildUi()
     act(Icon::Update, "Aktualisieren", QString::fromUtf8("Bauteile neu aus ihren Dateien laden"), QKeySequence("F5"),
         [this] { cmdReload(); });
     tb->addSeparator();
+    act(Icon::PrintEnv, "Drucken", QString::fromUtf8("Alle Bauteile druckgerecht legen und auf das Druckbett verteilen"), {},
+        [this] { cmdPrint(); });
     act(Icon::Disk, "Speichern", "Baugruppe speichern (Strg+S)", QKeySequence::Save, [this] { save(false); });
     act(Icon::Export, "Exportieren", QString::fromUtf8("Ganze Baugruppe als STEP oder STL"), {}, [this] { cmdExport(); });
     act(Icon::Fit, "Alles", "Alles zoomen (Pos1)", QKeySequence("Home"), [this] { m_view->fitAll(); });
@@ -974,6 +977,69 @@ void AssemblyWindow::cmdEditOffset(int ci)
     if (!m_asm.solve(&err)) statusBar()->showMessage(fromStd(err), 8000);
     setModified();
     refresh();
+}
+
+void AssemblyWindow::cmdPrint()
+{
+    if (!printParts) return;
+    // gleiche Dateien zusammenfassen
+    struct Row { std::string file, name; TopoDS_Shape shape; int count = 0; bool norm = false; };
+    std::vector<Row> rows;
+    for (const auto& c : m_asm.components) {
+        if (c.shape.IsNull()) continue;
+        auto it = std::find_if(rows.begin(), rows.end(), [&](const Row& r) { return r.file == c.file; });
+        if (it != rows.end()) { ++it->count; continue; }
+        Row r;
+        r.file = c.file;
+        r.name = c.name.substr(0, c.name.rfind(':'));
+        r.shape = c.shape;
+        r.count = 1;
+        r.norm = fw::isStdPartRef(c.file);
+        rows.push_back(r);
+    }
+    if (rows.empty()) {
+        QMessageBox::information(this, "Drucken", QString::fromUtf8("Die Baugruppe enthält keine Bauteile."));
+        return;
+    }
+    QDialog dlg(this);
+    dlg.setWindowTitle(QString::fromUtf8("Baugruppe drucken"));
+    auto* v = new QVBoxLayout(&dlg);
+    v->addWidget(new QLabel(QString::fromUtf8("Jedes Bauteil wird automatisch auf seine größte ebene Fläche gelegt\n"
+                                              "und auf möglichst wenige Druckbetten verteilt.")));
+    auto* table = new QTableWidget(static_cast<int>(rows.size()), 2);
+    table->setHorizontalHeaderLabels({"Bauteil", "Anzahl"});
+    table->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
+    table->verticalHeader()->hide();
+    for (size_t i = 0; i < rows.size(); ++i) {
+        auto* item = new QTableWidgetItem(fromStd(rows[i].name) + (rows[i].norm ? QString::fromUtf8("  (Normteil)") : QString()));
+        item->setFlags(Qt::ItemIsEnabled | Qt::ItemIsUserCheckable);
+        item->setCheckState(rows[i].norm ? Qt::Unchecked : Qt::Checked);
+        table->setItem(static_cast<int>(i), 0, item);
+        auto* sb = new QSpinBox;
+        sb->setRange(0, 999);
+        sb->setValue(rows[i].count);
+        table->setCellWidget(static_cast<int>(i), 1, sb);
+    }
+    table->setMinimumSize(420, 220);
+    v->addWidget(table);
+    auto* sets = new QSpinBox;
+    sets->setRange(1, 100);
+    sets->setPrefix(QString::fromUtf8("Anzahl Baugruppen: "));
+    v->addWidget(sets);
+    auto* bb = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+    bb->button(QDialogButtonBox::Ok)->setText(QString::fromUtf8("Zum Druckbett"));
+    v->addWidget(bb);
+    connect(bb, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
+    connect(bb, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+    if (dlg.exec() != QDialog::Accepted) return;
+    std::vector<std::pair<std::string, TopoDS_Shape>> parts;
+    for (size_t i = 0; i < rows.size(); ++i) {
+        if (table->item(static_cast<int>(i), 0)->checkState() != Qt::Checked) continue;
+        const int n = static_cast<QSpinBox*>(table->cellWidget(static_cast<int>(i), 1))->value() * sets->value();
+        for (int k = 0; k < n; ++k) parts.emplace_back(rows[i].name, rows[i].shape);
+    }
+    if (parts.empty()) return;
+    printParts(fromStd(m_asm.name) + " Druck", parts);
 }
 
 int AssemblyWindow::selectedConstraint() const

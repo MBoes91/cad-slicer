@@ -4446,7 +4446,7 @@ void MainWindow::sliceFinished()
 QString MainWindow::gcodeBaseName()
 {
     QString base = m_filePath.isEmpty() ? QString::fromStdString(m_doc.name()) : QFileInfo(m_filePath).completeBaseName();
-    if (m_split.ok && m_activePart >= 0 && m_activePart < static_cast<int>(m_split.parts.size()) && !m_doc.splitPlan().empty())
+    if (m_split.ok && m_activePart >= 0 && m_activePart < static_cast<int>(m_split.parts.size()) && multiPart())
         base += "_" + QString::fromStdString(m_split.parts[static_cast<size_t>(m_activePart)].name).section(' ', 0, 1).replace(' ', '-').toLower();
     else if (plateIndex() >= 0)
         base += ensurePlates().plates.size() > 1 ? QString("_bett%1").arg(plateIndex() + 1) : QString("_alle-teile");
@@ -5081,6 +5081,11 @@ void MainWindow::openAssembly(const QString& path)
         activateWindow();
     };
     w->fileSaved = [this](const QString& p) { addRecent(p); };
+    w->printParts = [this](const QString& name, const std::vector<std::pair<std::string, TopoDS_Shape>>& parts) {
+        printParts(name, parts);
+        raise();
+        activateWindow();
+    };
     if (!path.isEmpty() && !w->openFile(path)) {
         w->deleteLater();
         return;
@@ -5324,8 +5329,85 @@ void MainWindow::cmdEditModifier(int index)
 
 // --- Teilen fuer den Druck -------------------------------------------------------
 
+bool MainWindow::importJob() const
+{
+    int n = 0;
+    for (const auto& f : m_doc.features()) {
+        if (f->isSuppressed()) continue;
+        if (f->type() != fw::FeatureType::Import) return false;
+        ++n;
+    }
+    return n >= 2;
+}
+
+void MainWindow::printParts(const QString& name, const std::vector<std::pair<std::string, TopoDS_Shape>>& parts)
+{
+    if (parts.empty()) return;
+    if (!maybeSave()) return;
+    endFeatureEdit(false);
+    if (m_editSketch) finishSketch(false);
+    exitPrintEnvironment();
+    m_doc.clear(name.toStdString());
+    m_filePath.clear();
+    // Teile nebeneinander, damit sie sich im Modell nicht ueberschneiden
+    double x = 0;
+    int idx = 0;
+    std::map<std::string, int> count;
+    for (const auto& [pname, shape] : parts) {
+        Bnd_Box b;
+        BRepBndLib::Add(shape, b);
+        if (b.IsVoid()) continue;
+        double x0, y0, z0, x1, y1, z1;
+        b.Get(x0, y0, z0, x1, y1, z1);
+        gp_Trsf t;
+        t.SetTranslation(gp_Vec(x - x0, -y0, -z0));
+        x += x1 - x0 + 10;
+        std::string n = pname;
+        if (++count[pname] > 1) n += " (" + std::to_string(count[pname]) + ")";
+        auto f = std::make_shared<fw::ImportFeature>(n, shape.Moved(TopLoc_Location(t)), "Baugruppe");
+        m_doc.addFeature(f);
+        m_doc.setPlacement(idx++, fw::autoOrient(f->shape()));
+    }
+    m_slice = fw::SliceResult{};
+    resetHistory();
+    m_docOpen = true;
+    showModel();
+    rebuild(true);
+    m_modified = true;
+    updateTitle();
+    enterPrintEnvironment();
+    if (ensureSplit()) {
+        m_activePart = static_cast<int>(m_split.parts.size()); // erstes Bett
+        refreshPartCombo();
+        showSplitView();
+        m_view->fitAll();
+    }
+    statusBar()->showMessage(QString::fromUtf8("%1 Teile automatisch druckgerecht gelegt und auf %2 Bett(en) verteilt. "
+                                               "Einzelteil im Auswahlfeld wählen, um die Lage zu ändern.")
+                                 .arg(m_split.parts.size()).arg(ensurePlates().plates.size()), 10000);
+}
+
 bool MainWindow::ensureSplit()
 {
+    if (m_doc.splitPlan().empty() && importJob() && !m_doc.body().IsNull()) {
+        // Mehrere importierte Koerper: jeder ist ein Druckteil
+        const std::string key = "job|" + std::to_string(m_generation);
+        if (key != m_splitKey) {
+            m_split = fw::SplitResult{};
+            for (const auto& f : m_doc.features()) {
+                auto im = std::dynamic_pointer_cast<fw::ImportFeature>(f);
+                if (!im || f->isSuppressed()) continue;
+                fw::SplitPart p;
+                p.name = f->name();
+                p.shape = im->shape();
+                m_split.parts.push_back(p);
+            }
+            m_split.ok = true;
+            m_splitKey = key;
+            refreshPartCombo();
+        }
+        return true;
+    }
     const fw::SplitPlan& plan = m_doc.splitPlan();
     if (plan.empty() || m_doc.body().IsNull()) {
         if (!m_splitKey.empty()) {
@@ -5443,7 +5525,7 @@ TopoDS_Shape MainWindow::printBody()
     }
     if (ensureSplit() && m_activePart >= 0 && m_activePart < static_cast<int>(m_split.parts.size()))
         return m_split.parts[static_cast<size_t>(m_activePart)].shape;
-    if (!m_doc.splitPlan().empty()) {
+    if (multiPart()) {
         QMessageBox::warning(this, "Teilen", QString::fromUtf8("Das Bauteil konnte nicht geteilt werden: %1")
                                                  .arg(QString::fromStdString(m_split.error)));
         return {};
@@ -5456,7 +5538,7 @@ void MainWindow::refreshPartCombo()
     if (!m_partCombo) return;
     m_partCombo->blockSignals(true);
     m_partCombo->clear();
-    if (m_split.ok && !m_doc.splitPlan().empty()) {
+    if (m_split.ok && multiPart()) {
         for (const auto& p : m_split.parts) {
             Bnd_Box b;
             BRepBndLib::Add(p.shape, b);
@@ -5691,7 +5773,7 @@ static double printMargin(const fw::PrinterProfile& pp)
 
 int MainWindow::plateIndex() const
 {
-    if (m_doc.splitPlan().empty() || !m_split.ok) return -1;
+    if (!multiPart() || !m_split.ok) return -1;
     const int n = static_cast<int>(m_split.parts.size());
     return m_activePart >= n ? m_activePart - n : -1;
 }
@@ -5740,7 +5822,7 @@ std::vector<fw::PrintModifier> MainWindow::printModifiers(const fw::PrintPlaceme
 
 int MainWindow::placementKey() const
 {
-    if (m_doc.splitPlan().empty() || !m_split.ok) return -1;
+    if (!multiPart() || !m_split.ok) return -1;
     const int idx = plateIndex();
     return idx >= 0 ? 1000 + idx : m_activePart;
 }

@@ -841,6 +841,19 @@ static void testSheetMetal()
     CHECK(std::abs(volume(flat2) - (3000 + 2 * strip + 2 * 50 * (ba + 8))) < 1.0);
 }
 
+static void testAutoOrient()
+{
+    // Stehender Quader 10 x 20 x 40: liegt danach auf der 20 x 40-Flaeche (Hoehe 10)
+    const TopoDS_Shape box = BRepPrimAPI_MakeBox(10, 20, 40).Shape();
+    const fw::PrintPlacement p = fw::autoOrient(box);
+    Bnd_Box b;
+    BRepBndLib::Add(fw::placeForPrint(box, p), b);
+    double x0, y0, z0, x1, y1, z1;
+    b.Get(x0, y0, z0, x1, y1, z1);
+    std::printf("Automatisch gelegt: Hoehe %.2f\n", z1 - z0);
+    CHECK(std::abs(z1 - z0 - 10) < 0.05);
+}
+
 static void testRevolve()
 {
     fw::PartDocument doc;
@@ -2568,6 +2581,7 @@ int main()
     testAssembly();
     testStandardParts();
     testSheetMetal();
+    testAutoOrient();
     testPlacement();
     testSplit();
     testBranchedProfile();

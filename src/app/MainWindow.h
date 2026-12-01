@@ -271,6 +271,12 @@ private:
     QDialog* m_sectionDlg = nullptr;
     void showSectionDialog(bool on);
     void cmdSheetFace();
+    // Mehrere Teile drucken (z. B. aus einer Baugruppe): jedes Teil wird ein eigenes Druckteil
+public:
+    void printParts(const QString& name, const std::vector<std::pair<std::string, TopoDS_Shape>>& parts);
+private:
+    bool importJob() const;   // Bauteil besteht nur aus mehreren importierten Koerpern
+    bool multiPart() const { return !m_doc.splitPlan().empty() || importJob(); }
     void cmdFlange();
     void cmdFlatPattern();
     std::function<void()> m_sectionApply;

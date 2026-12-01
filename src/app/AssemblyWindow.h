@@ -31,6 +31,8 @@ public:
     std::function<void(const QString&)> openPart;
     // Fuer "Zuletzt verwendet"
     std::function<void(const QString&)> fileSaved;
+    // Teile an die 3D-Druck-Umgebung uebergeben
+    std::function<void(const QString&, const std::vector<std::pair<std::string, TopoDS_Shape>>&)> printParts;
 
 protected:
     void closeEvent(QCloseEvent* e) override;
@@ -62,6 +64,7 @@ private:
     void setExplode(bool on);
     void cmdExplodeDrawing();
     void cmdDrive(int mi);
+    void cmdPrint();
     int selectedConstraint() const;
 
     // Abhaengigkeit anlegen
