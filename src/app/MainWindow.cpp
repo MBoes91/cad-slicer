@@ -62,6 +62,9 @@
 #include <QDockWidget>
 #include <QFile>
 #include <QFileDialog>
+#include <map>
+#include <sstream>
+#include <set>
 #include <STEPControl_Writer.hxx>
 #include <QHBoxLayout>
 #include <QHeaderView>
@@ -1834,7 +1837,9 @@ void MainWindow::buildRibbon()
     aImportRibbon->setToolTip(QString::fromUtf8("STEP- oder STL-Datei als Körper einfügen"));
     m_modelActions.push_back(aImportRibbon);
     m_docActions.push_back(aImportRibbon);
-    m_ribbon->addTab(makeRibbonPage({makePanel("Aktualisieren", {aUpdate}), makePanel("Parameter", {aParams, aVariants}), makePanel("Zeichnung", {aDrawing}),
+    auto* aHistory = act("Verlauf", Icon::History, {}, [this] { showHistory(); });
+    aHistory->setToolTip(QString::fromUtf8("Verlauf: alle Arbeitsschritte als Liste, Doppelklick springt zu einem früheren Stand"));
+    m_ribbon->addTab(makeRibbonPage({makePanel("Aktualisieren", {aUpdate}), makePanel("Verlauf", {aHistory}), makePanel("Parameter", {aParams, aVariants}), makePanel("Zeichnung", {aDrawing}),
                                      makePanel("Einfügen", {aImportRibbon})}), "Verwalten");
     m_ribbon->addTab(makeRibbonPage({makePanel("Darstellung", {m_styleShaded, m_styleEdges, m_styleWire, aPersp}),
                                      makePanel("Navigieren", {aPan, aZoom, aOrbit, aFit, aPrev, aHome}),
@@ -1927,6 +1932,12 @@ void MainWindow::buildFileMenu()
     for (QAction* a : {aHomePage, aNew, aOpen, aSave, m_undoAction, m_redoAction, m_actParams}) {
         auto* b = new QToolButton;
         b->setDefaultAction(a);
+        if (a == m_undoAction) {
+            auto* hm = new QMenu(b);
+            connect(hm, &QMenu::aboutToShow, this, [this, hm] { fillHistoryMenu(hm); });
+            b->setMenu(hm);
+            b->setPopupMode(QToolButton::MenuButtonPopup);
+        }
         b->setIconSize(QSize(18, 18));
         b->setToolTip(a->toolTip().isEmpty() ? a->text() : a->toolTip());
         qh->addWidget(b);
@@ -4821,6 +4832,7 @@ void MainWindow::updateTitle()
     if (m_docTabs && m_docTabs->count() > 1)
         m_docTabs->setTabText(1, QString::fromStdString(m_doc.name()) + (m_modified ? "*" : ""));
     if (m_undoAction) m_undoAction->setEnabled(!m_undo.empty() && !m_editSketch);
+    if (m_historyDlg && m_historyDlg->isVisible()) refreshHistoryList();
     if (m_redoAction) m_redoAction->setEnabled(!m_redo.empty() && !m_editSketch);
 }
 
@@ -4840,6 +4852,160 @@ void MainWindow::cmdRedo()
     const std::string text = m_redo.back();
     m_redo.pop_back();
     restoreText(text);
+}
+
+std::vector<std::string> MainWindow::historyTimeline(int* current) const
+{
+    std::vector<std::string> t(m_undo.begin(), m_undo.end());
+    if (current) *current = static_cast<int>(t.size());
+    t.push_back(m_lastText);
+    for (auto it = m_redo.rbegin(); it != m_redo.rend(); ++it) t.push_back(*it);
+    return t;
+}
+
+namespace {
+// Zerlegt den Dateitext in Eintraege je Feature (Name -> alle zugehoerigen Zeilen)
+std::vector<std::pair<std::string, std::string>> featureEntries(const std::string& text)
+{
+    static const std::set<std::string> keys = {"sketch", "extrude", "revolve", "hole", "fillet", "chamfer", "pattern",
+                                               "mirror", "shell", "import", "thread", "workplane", "workaxis", "emboss",
+                                               "sweep", "loft", "rib", "draft", "fit", "flange"};
+    std::vector<std::pair<std::string, std::string>> out;
+    out.emplace_back("", "");
+    std::istringstream in(text);
+    std::string line;
+    std::string end;
+    while (std::getline(in, line)) {
+        const auto eq = line.find(" = ");
+        if (line.rfind("endofpart", 0) == 0) {
+            end = line;
+        } else if (eq != std::string::npos && keys.count(line.substr(0, eq))) {
+            std::string name = line.substr(eq + 3);
+            name = name.substr(0, name.find(';'));
+            out.emplace_back(name, line);
+        } else {
+            out.back().second += "\n" + line;
+        }
+    }
+    out.emplace_back("\x01", end);
+    return out;
+}
+} // namespace
+
+QString MainWindow::historyLabel(const std::string& before, const std::string& after) const
+{
+    if (before.empty()) return QString::fromUtf8("Neues Bauteil");
+    const auto a = featureEntries(before), b = featureEntries(after);
+    std::map<std::string, std::string> ma(a.begin(), a.end()), mb(b.begin(), b.end());
+    QStringList parts;
+    auto suppressed = [](const std::string& t) { return t.find(";suppressed=1") != std::string::npos; };
+    auto unsuppress = [](std::string t) {
+        for (size_t p; (p = t.find(";suppressed=1")) != std::string::npos;) t.replace(p, 13, ";suppressed=0");
+        return t;
+    };
+    for (const auto& [name, body] : b) {
+        if (name.empty()) continue;
+        if (name == "\x01") {
+            if (ma[name] != body) parts << QString::fromUtf8("Bauteilende verschoben");
+            continue;
+        }
+        const QString n = QString::fromStdString(name);
+        auto it = ma.find(name);
+        if (it == ma.end()) parts << QString::fromUtf8("%1 erstellt").arg(n);
+        else if (it->second != body) {
+            if (unsuppress(it->second) == unsuppress(body) && suppressed(body) != suppressed(it->second))
+                parts << (suppressed(body) ? QString::fromUtf8("%1 unterdrückt") : QString::fromUtf8("%1 aktiviert")).arg(n);
+            else parts << QString::fromUtf8("%1 geändert").arg(n);
+        }
+    }
+    for (const auto& [name, body] : a)
+        if (!name.empty() && name != "\x01" && !mb.count(name)) parts << QString::fromUtf8("%1 gelöscht").arg(QString::fromStdString(name));
+    if (parts.isEmpty()) {
+        if (ma[""] != mb[""]) return QString::fromUtf8("Einstellungen geändert");
+        return QString::fromUtf8("Reihenfolge geändert");
+    }
+    if (parts.size() > 3 && parts.size() + 1 >= static_cast<int>(b.size()) - 1) return QString::fromUtf8("Bauteil aktualisiert");
+    if (parts.size() > 2) return parts[0] + QString::fromUtf8(", %1 und %2 weitere").arg(parts[1]).arg(parts.size() - 2);
+    return parts.join(", ");
+}
+
+void MainWindow::jumpToHistory(int index)
+{
+    if (m_editFeature || m_editSketch) return;
+    int cur = 0;
+    const auto t = historyTimeline(&cur);
+    if (index < 0 || index >= static_cast<int>(t.size()) || index == cur) return;
+    m_undo.assign(t.begin(), t.begin() + index);
+    m_redo.clear();
+    for (int i = static_cast<int>(t.size()) - 1; i > index; --i) m_redo.push_back(t[static_cast<size_t>(i)]);
+    restoreText(t[static_cast<size_t>(index)]);
+}
+
+void MainWindow::fillHistoryMenu(QMenu* menu)
+{
+    menu->clear();
+    int cur = 0;
+    const auto t = historyTimeline(&cur);
+    const int first = std::max(1, cur - 20);
+    for (int i = cur; i >= first; --i) {
+        QAction* a = menu->addAction(historyLabel(t[static_cast<size_t>(i - 1)], t[static_cast<size_t>(i)]));
+        if (i == cur) {
+            QFont f = a->font();
+            f.setBold(true);
+            a->setFont(f);
+        }
+        // Klick auf einen Schritt: diesen Schritt und alle danach rueckgaengig machen
+        connect(a, &QAction::triggered, this, [this, i] { jumpToHistory(i - 1); });
+    }
+    if (cur == 0) menu->addAction(QString::fromUtf8("Nichts rückgängig zu machen"))->setEnabled(false);
+    menu->addSeparator();
+    menu->addAction(QString::fromUtf8("Verlauf anzeigen …"), this, [this] { showHistory(); });
+}
+
+void MainWindow::refreshHistoryList()
+{
+    if (!m_historyList) return;
+    int cur = 0;
+    const auto t = historyTimeline(&cur);
+    m_historyList->clear();
+    for (int i = 0; i < static_cast<int>(t.size()); ++i) {
+        const QString label = i == 0 ? QString::fromUtf8("Ausgangszustand")
+                                     : historyLabel(t[static_cast<size_t>(i - 1)], t[static_cast<size_t>(i)]);
+        auto* item = new QListWidgetItem(QString("%1  %2").arg(i, 3).arg(label), m_historyList);
+        if (i == cur) {
+            QFont f = item->font();
+            f.setBold(true);
+            item->setFont(f);
+            item->setIcon(makeIcon(Icon::EndOfPart));
+        } else if (i > cur) {
+            item->setForeground(QColor(150, 150, 150));
+        }
+    }
+    m_historyList->setCurrentRow(cur);
+    m_historyList->scrollToItem(m_historyList->item(cur));
+}
+
+void MainWindow::showHistory()
+{
+    if (!m_historyDlg) {
+        m_historyDlg = new QDialog(this, Qt::Tool);
+        m_historyDlg->setWindowTitle("Verlauf");
+        m_historyDlg->resize(340, 420);
+        auto* lay = new QVBoxLayout(m_historyDlg);
+        auto* hint = new QLabel(QString::fromUtf8("Doppelklick springt zu diesem Stand. Grau = rückgängig gemacht, "
+                                                  "mit Strg+Y oder Doppelklick wiederherstellbar."));
+        hint->setWordWrap(true);
+        lay->addWidget(hint);
+        m_historyList = new QListWidget;
+        lay->addWidget(m_historyList, 1);
+        connect(m_historyList, &QListWidget::itemDoubleClicked, this, [this](QListWidgetItem* it) {
+            jumpToHistory(m_historyList->row(it));
+            refreshHistoryList();
+        });
+    }
+    refreshHistoryList();
+    m_historyDlg->show();
+    m_historyDlg->raise();
 }
 
 void MainWindow::restoreText(const std::string& text)

@@ -189,6 +189,15 @@ private:
     void resetHistory();
     void cmdUndo();
     void cmdRedo();
+    // Rueckgaengig-Verlauf: alle Zustaende der Reihe nach, Index des aktuellen Zustands
+    std::vector<std::string> historyTimeline(int* current) const;
+    QString historyLabel(const std::string& before, const std::string& after) const;
+    void jumpToHistory(int index);
+    void showHistory();
+    void fillHistoryMenu(QMenu* menu);
+    QListWidget* m_historyList = nullptr;
+    QDialog* m_historyDlg = nullptr;
+    void refreshHistoryList();
     void restoreText(const std::string& text);
 
 protected:

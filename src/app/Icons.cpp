@@ -721,6 +721,23 @@ void paint(Icon kind, QPainter& p)
         p.drawPolygon(isoPlane(s, 0, 0, w, d, 0));
         break;
     }
+    case Icon::History: {
+        // Liste von Arbeitsschritten mit Uhr
+        p.setPen(QPen(kInk, kPen));
+        p.setBrush(QColor(246, 248, 252));
+        p.drawRoundedRect(QRectF(8, 8, 36, 46), 3, 3);
+        for (int i = 0; i < 5; ++i) {
+            p.setPen(QPen(i == 2 ? QColor(36, 86, 160) : QColor(120, 134, 154), i == 2 ? 3.0 : 2.0, Qt::SolidLine, Qt::RoundCap));
+            p.drawLine(QPointF(14, 16 + i * 8), QPointF(i == 2 ? 38 : 34, 16 + i * 8));
+        }
+        p.setPen(QPen(kInk, kPen));
+        p.setBrush(QColor(255, 255, 255));
+        p.drawEllipse(QPointF(46, 46), 13, 13);
+        p.setPen(QPen(QColor(36, 86, 160), 2.4, Qt::SolidLine, Qt::RoundCap));
+        p.drawLine(QPointF(46, 46), QPointF(46, 38));
+        p.drawLine(QPointF(46, 46), QPointF(52, 49));
+        break;
+    }
     case Icon::SheetFace: {
         const Iso s{QPointF(30, 30), 1.0};
         shadow(p, s(14, 14, -4) + QPointF(0, 4), 28, 10);
