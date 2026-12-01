@@ -1,4 +1,5 @@
 #include "core/ModifyFeatures.h"
+#include "core/StandardParts.h"
 #include "core/WorkFeatures.h"
 
 #include <BRepAdaptor_Curve.hxx>
@@ -106,8 +107,8 @@ std::vector<ParamSlot> HoleFeature::params()
 {
     std::vector<ParamSlot> out{{"dia", "Durchmesser", &m_refs[0], &diameter, false}};
     if (!throughAll) out.push_back({"depth", "Tiefe", &m_refs[1], &depth, false});
-    if (kind == Kind::Counterbore) {
-        out.push_back({"cbd", "Senkungsdurchmesser", &m_refs[2], &cbDiameter, false});
+    if (kind == Kind::Counterbore || kind == Kind::HexPocket) {
+        out.push_back({"cbd", kind == Kind::HexPocket ? "Schluesselweite" : "Senkungsdurchmesser", &m_refs[2], &cbDiameter, false});
         out.push_back({"cbdepth", "Senkungstiefe", &m_refs[3], &cbDepth, false});
     } else if (kind == Kind::Countersink) {
         out.push_back({"csd", "Kegelsenkungsdurchmesser", &m_refs[4], &csDiameter, false});
@@ -151,6 +152,8 @@ TopoDS_Shape HoleFeature::tool(const TopoDS_Shape& body) const
     if (len <= 0) throw std::runtime_error("Bohrungstiefe muss groesser als 0 sein");
     if (kind == Kind::Counterbore && (cbDiameter <= diameter || cbDepth <= 0 || cbDepth >= len))
         throw std::runtime_error("Senkung muss groesser als die Bohrung und weniger tief sein");
+    if (kind == Kind::HexPocket && (cbDiameter <= diameter || cbDepth <= 0 || (cbDepth >= len && !throughAll)))
+        throw std::runtime_error("Muttertasche: Schluesselweite muss groesser als die Bohrung und die Tasche weniger tief sein");
     if (kind == Kind::Countersink && (csDiameter <= diameter || csAngle <= 0 || csAngle >= 180))
         throw std::runtime_error("Kegelsenkung muss groesser als die Bohrung sein (Winkel 1-179 Grad)");
 
@@ -166,6 +169,13 @@ TopoDS_Shape HoleFeature::tool(const TopoDS_Shape& body) const
         }
         if (kind == Kind::Counterbore) {
             parts.push_back(BRepPrimAPI_MakeCylinder(gp_Ax2(start, d), cbDiameter / 2, cbDepth + over).Shape());
+        } else if (kind == Kind::HexPocket) {
+            // Sechskant mit Flanken parallel zur Skizzen-X-Achse
+            const gp_Ax3 ax = m_sketch->plane();
+            gp_Ax3 local(start, d, ax.XDirection().IsParallel(d, 1e-6) ? ax.YDirection() : ax.XDirection());
+            gp_Trsf t;
+            t.SetDisplacement(gp_Ax3(), local);
+            parts.push_back(hexPrism(cbDiameter, 0, cbDepth + over).Moved(TopLoc_Location(t)));
         } else if (kind == Kind::Countersink) {
             const double h = (csDiameter - 2 * r) / 2 / std::tan(csAngle * M_PI / 360.0);
             const double rTop = csDiameter / 2 + over * std::tan(csAngle * M_PI / 360.0);

@@ -1232,6 +1232,48 @@ void paint(Icon kind, QPainter& p)
         arrow(p, QPointF(8, 52), QPointF(8, 34), 4.5, kSketch);
         break;
     }
+    case Icon::Library: {
+        // Normteile: Zylinderschraube und Sechskantmutter
+        const QColor steel(150, 160, 172), steelLight(205, 212, 222), steelDark(96, 106, 120);
+        p.setPen(QPen(kInk, 1.4));
+        QLinearGradient g(14, 0, 34, 0);
+        g.setColorAt(0, steelDark);
+        g.setColorAt(0.45, steelLight);
+        g.setColorAt(1, steel);
+        p.setBrush(g);
+        p.drawRect(QRectF(19, 22, 10, 34));                 // Schaft
+        for (int y = 26; y < 56; y += 4) p.drawLine(QPointF(19, y), QPointF(29, y + 2)); // Gewinde
+        p.drawRoundedRect(QRectF(12, 8, 24, 15), 3, 3);     // Kopf
+        p.setBrush(steelDark);
+        p.drawRect(QRectF(20, 10, 8, 5));                   // Innensechskant
+        QPolygonF hex;
+        for (int i = 0; i < 6; ++i) {
+            const double a = i * M_PI / 3.0 + M_PI / 6.0;
+            hex << QPointF(47 + 13 * std::cos(a), 42 + 13 * std::sin(a));
+        }
+        QLinearGradient g2(34, 30, 60, 54);
+        g2.setColorAt(0, QColor(245, 190, 90));
+        g2.setColorAt(1, QColor(214, 140, 40));
+        p.setBrush(g2);
+        p.drawPolygon(hex);
+        p.setBrush(QColor(255, 255, 255));
+        p.drawEllipse(QPointF(47, 42), 5.5, 5.5);
+        break;
+    }
+    case Icon::Bom: {
+        // Stueckliste: Tabelle mit Positionsnummern
+        p.setPen(QPen(kInk, 1.6));
+        p.setBrush(Qt::white);
+        p.drawRoundedRect(QRectF(10, 6, 44, 52), 3, 3);
+        p.setBrush(QColor(47, 111, 191));
+        p.drawRect(QRectF(10, 6, 44, 10));
+        p.setPen(QPen(QColor(150, 160, 175), 1.2));
+        for (int y = 26; y <= 50; y += 8) p.drawLine(QPointF(14, y), QPointF(50, y));
+        p.drawLine(QPointF(22, 16), QPointF(22, 56));
+        p.setPen(QPen(kInk, 2.0, Qt::SolidLine, Qt::RoundCap));
+        for (int y = 22; y <= 46; y += 8) p.drawLine(QPointF(26, y), QPointF(26 + (y % 16 == 6 ? 20 : 14), y));
+        break;
+    }
     case Icon::Ground: {
         // Reissnagel: Bauteil fixiert
         const Iso s{QPointF(30, 34), 1.0};
@@ -1687,7 +1729,8 @@ QIcon holeTypeIcon(int kind)
         QPolygonF hole;
         if (kind == 0) hole = QPolygonF({{26, 8}, {38, 8}, {38, 46}, {32, 53}, {26, 46}});
         else if (kind == 1) hole = QPolygonF({{18, 8}, {46, 8}, {46, 20}, {38, 20}, {38, 46}, {32, 53}, {26, 46}, {26, 20}, {18, 20}});
-        else hole = QPolygonF({{16, 8}, {48, 8}, {38, 20}, {38, 46}, {32, 53}, {26, 46}, {26, 20}});
+        else if (kind == 2) hole = QPolygonF({{16, 8}, {48, 8}, {38, 20}, {38, 46}, {32, 53}, {26, 46}, {26, 20}});
+        else hole = QPolygonF({{20, 8}, {44, 8}, {44, 17}, {38, 17}, {38, 46}, {32, 53}, {26, 46}, {26, 17}, {20, 17}});
         QPainterPath mat;
         mat.addRect(QRectF(6, 8, 52, 50));
         QPainterPath h;
@@ -1710,5 +1753,16 @@ QIcon holeTypeIcon(int kind)
         p.drawPath(mat.subtracted(h));
         p.setPen(QPen(kAmber, 1.4, Qt::DashDotLine));
         p.drawLine(QPointF(32, 2), QPointF(32, 60));
+        if (kind == 3) {
+            // Sechskant-Symbol (Muttertasche)
+            QPolygonF hex;
+            for (int i = 0; i < 6; ++i) {
+                const double a = i * M_PI / 3.0;
+                hex << QPointF(50 + 9 * std::cos(a), 50 + 9 * std::sin(a));
+            }
+            p.setPen(QPen(kInk, 1.6));
+            p.setBrush(QColor(255, 255, 255, 230));
+            p.drawPolygon(hex);
+        }
     });
 }

@@ -2,6 +2,8 @@
 
 #include "app/Icons.h"
 #include "app/OcctView.h"
+#include "app/PartLibrary.h"
+#include "core/StandardParts.h"
 #include "core/ImportFeature.h"
 #include "core/ModifyFeatures.h"
 
@@ -46,6 +48,7 @@
 #include <QTimer>
 #include <QToolBar>
 #include <QToolButton>
+#include <QTableWidget>
 #include <QTreeWidget>
 #include <QVBoxLayout>
 
@@ -118,6 +121,9 @@ void AssemblyWindow::buildUi()
     };
     act(Icon::PlaceComp, "Platzieren", QString::fromUtf8("Bauteile aus Dateien in die Baugruppe setzen"), QKeySequence("P"),
         [this] { cmdPlace(); });
+    act(Icon::Library, QString::fromUtf8("Normteil"),
+        QString::fromUtf8("Normteile (Schrauben, Muttern, Scheiben, Einschmelzmuttern, Magnete, Lager) und eigene Teile platzieren"),
+        QKeySequence("N"), [this] { cmdLibrary(); });
     act(Icon::Mate, QString::fromUtf8("Abhängigkeit"),
         QString::fromUtf8("Zwei Bauteile verbinden: Passend, Fluchtend oder Einfügen (C)"), QKeySequence("C"),
         [this] { cmdConstraint(); });
@@ -128,6 +134,8 @@ void AssemblyWindow::buildUi()
     tb->addSeparator();
     act(Icon::PrintCheck, QString::fromUtf8("Kollision"), QString::fromUtf8("Bauteile auf Überschneidungen prüfen"), {},
         [this] { cmdInterference(); });
+    act(Icon::Bom, QString::fromUtf8("Stückliste"), QString::fromUtf8("Stückliste anzeigen und als CSV speichern"), {},
+        [this] { cmdBom(); });
     act(Icon::Update, "Aktualisieren", QString::fromUtf8("Bauteile neu aus ihren Dateien laden"), QKeySequence("F5"),
         [this] { cmdReload(); });
     tb->addSeparator();
@@ -304,7 +312,7 @@ void AssemblyWindow::refreshBrowser()
     for (size_t i = 0; i < m_asm.components.size(); ++i) {
         const auto& c = m_asm.components[i];
         auto* it = new QTreeWidgetItem(root, {fromStd(c.name)});
-        it->setIcon(0, makeIcon(c.grounded ? Icon::Ground : Icon::Extrude));
+        it->setIcon(0, makeIcon(c.grounded ? Icon::Ground : (fw::isStdPartRef(c.file) ? Icon::Library : Icon::Extrude)));
         it->setData(0, Qt::UserRole, 1);
         it->setData(0, Qt::UserRole + 1, static_cast<int>(i));
         QString tip = fromStd(c.file);
@@ -576,17 +584,35 @@ void AssemblyWindow::cmdPlace()
         QString::fromUtf8("Bauteile (*.fwpart *.step *.stp *.stl);;FormWerk-Bauteil (*.fwpart);;STEP (*.step *.stp);;STL (*.stl)"));
     if (files.isEmpty()) return;
     QSettings().setValue("letzterOrdner", QFileInfo(files.first()).absolutePath());
-    QApplication::setOverrideCursor(Qt::WaitCursor);
-    QStringList errors;
+    std::vector<fw::Component> comps;
     for (const QString& f : files) {
-        // Rechts neben die bisherige Baugruppe setzen
-        Bnd_Box box;
-        for (const auto& c : m_asm.components) if (!c.shape.IsNull()) BRepBndLib::Add(c.placed(), box);
         fw::Component c;
         c.file = toStd(QFileInfo(f).absoluteFilePath());
-        c.name = m_asm.nextComponentName(toStd(QFileInfo(f).completeBaseName()));
-        if (!fw::Assembly::loadComponent(c, "")) {
-            errors << QString("%1: %2").arg(QFileInfo(f).fileName(), fromStd(c.error));
+        c.name = toStd(QFileInfo(f).completeBaseName());
+        comps.push_back(std::move(c));
+    }
+    placeComponents(std::move(comps));
+}
+
+void AssemblyWindow::cmdLibrary()
+{
+    PartLibraryDialog d(this);
+    if (d.exec() != QDialog::Accepted) return;
+    placeComponents(d.result());
+}
+
+// Bauteile laden und rechts neben die bisherige Baugruppe setzen (name = Grundname ohne ":n")
+void AssemblyWindow::placeComponents(std::vector<fw::Component> comps)
+{
+    if (comps.empty()) return;
+    QApplication::setOverrideCursor(Qt::WaitCursor);
+    QStringList errors;
+    for (auto& c : comps) {
+        Bnd_Box box;
+        for (const auto& o : m_asm.components) if (!o.shape.IsNull()) BRepBndLib::Add(o.placed(), box);
+        c.name = m_asm.nextComponentName(c.name);
+        if (!fw::Assembly::loadComponent(c, toStd(baseDir()))) {
+            errors << QString("%1: %2").arg(fromStd(c.name), fromStd(c.error));
             continue;
         }
         c.grounded = m_asm.components.empty();
@@ -606,6 +632,69 @@ void AssemblyWindow::cmdPlace()
     setModified();
     m_selected = static_cast<int>(m_asm.components.size()) - 1;
     refresh(true);
+}
+
+void AssemblyWindow::cmdBom()
+{
+    // Stueckliste: gleiche Datei bzw. gleiches Normteil = eine Position
+    struct Row { QString name, source; int count = 0; };
+    std::vector<Row> rows;
+    std::vector<std::string> keys;
+    for (const auto& c : m_asm.components) {
+        auto it = std::find(keys.begin(), keys.end(), c.file);
+        if (it != keys.end()) { rows[static_cast<size_t>(it - keys.begin())].count++; continue; }
+        keys.push_back(c.file);
+        Row r;
+        fw::StdPartSpec spec;
+        if (fw::StdPartSpec::fromText(c.file, spec)) {
+            r.name = fromStd(spec.displayName());
+            r.source = QString::fromUtf8("Normteil");
+        } else {
+            r.name = QFileInfo(fromStd(c.file)).completeBaseName();
+            r.source = fromStd(c.file);
+        }
+        r.count = 1;
+        rows.push_back(r);
+    }
+    QDialog d(this);
+    d.setWindowTitle(QString::fromUtf8("Stückliste – %1").arg(fromStd(m_asm.name)));
+    d.resize(640, 420);
+    auto* v = new QVBoxLayout(&d);
+    auto* table = new QTableWidget(static_cast<int>(rows.size()), 4);
+    table->setHorizontalHeaderLabels({"Pos.", "Menge", "Benennung", "Quelle"});
+    table->verticalHeader()->hide();
+    table->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    for (size_t i = 0; i < rows.size(); ++i) {
+        const int r = static_cast<int>(i);
+        table->setItem(r, 0, new QTableWidgetItem(QString::number(r + 1)));
+        table->setItem(r, 1, new QTableWidgetItem(QString::number(rows[i].count)));
+        table->setItem(r, 2, new QTableWidgetItem(rows[i].name));
+        table->setItem(r, 3, new QTableWidgetItem(rows[i].source));
+    }
+    table->resizeColumnsToContents();
+    table->horizontalHeader()->setStretchLastSection(true);
+    v->addWidget(table);
+    auto* bb = new QDialogButtonBox(QDialogButtonBox::Close);
+    auto* csv = bb->addButton(QString::fromUtf8("Als CSV speichern …"), QDialogButtonBox::ActionRole);
+    connect(bb, &QDialogButtonBox::rejected, &d, &QDialog::reject);
+    connect(csv, &QPushButton::clicked, &d, [this, &d, rows] {
+        const QString path = QFileDialog::getSaveFileName(&d, QString::fromUtf8("Stückliste speichern"),
+                                                          fromStd(m_asm.name) + "-Stueckliste.csv", "CSV (*.csv)");
+        if (path.isEmpty()) return;
+        QFile f(path);
+        if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+            QMessageBox::warning(&d, QString::fromUtf8("Stückliste"), "Die Datei konnte nicht geschrieben werden.");
+            return;
+        }
+        // Semikolon und BOM: oeffnet sich in deutschem Excel direkt richtig
+        QByteArray out = "\xEF\xBB\xBFPos.;Menge;Benennung;Quelle\r\n";
+        auto q = [](QString t) { return "\"" + t.replace("\"", "\"\"") + "\""; };
+        for (size_t i = 0; i < rows.size(); ++i)
+            out += QString("%1;%2;%3;%4\r\n").arg(i + 1).arg(rows[i].count).arg(q(rows[i].name), q(rows[i].source)).toUtf8();
+        f.write(out);
+    });
+    v->addWidget(bb);
+    d.exec();
 }
 
 void AssemblyWindow::cmdMove(int idx)
@@ -817,6 +906,7 @@ void AssemblyWindow::showTreeMenu(const QPoint& pos)
         });
     } else {
         menu.addAction(makeIcon(Icon::PlaceComp), "Platzieren …", this, [this] { cmdPlace(); });
+        menu.addAction(makeIcon(Icon::Library), QString::fromUtf8("Normteil …"), this, [this] { cmdLibrary(); });
         menu.addAction(makeIcon(Icon::Mate), QString::fromUtf8("Abhängigkeit …"), this, [this] { cmdConstraint(); });
     }
     menu.exec(m_tree->viewport()->mapToGlobal(pos));
@@ -834,7 +924,7 @@ bool AssemblyWindow::save(bool askPath)
     // Relative Pfade auf den alten Ordner beziehen, damit sie im neuen stimmen
     const QString oldBase = baseDir();
     for (auto& c : m_asm.components)
-        if (QFileInfo(fromStd(c.file)).isRelative() && !oldBase.isEmpty())
+        if (!fw::isStdPartRef(c.file) && QFileInfo(fromStd(c.file)).isRelative() && !oldBase.isEmpty())
             c.file = toStd(QDir(oldBase).absoluteFilePath(fromStd(c.file)));
     m_path = QFileInfo(path).absoluteFilePath();
     if (m_asm.name == "Baugruppe1" || askPath) m_asm.name = toStd(QFileInfo(path).completeBaseName());

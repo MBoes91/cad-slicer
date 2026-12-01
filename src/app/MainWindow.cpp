@@ -19,6 +19,7 @@
 #include "core/Fit.h"
 #include "app/DrawingView.h"
 #include "app/AssemblyWindow.h"
+#include "core/StandardParts.h"
 #include "core/Measure.h"
 
 #include <BRepBuilderAPI_MakePolygon.hxx>
@@ -2941,9 +2942,50 @@ bool MainWindow::buildModifyPanel(const fw::FeaturePtr& f)
         place->addRow("", flip);
 
         auto* type = m_panel->addSection("Typ");
+        // Normteile: Vorlage setzt druckgerechte Masse (Einschmelzmutter, Schraube, Mutter, Magnet)
+        auto* norm = new QComboBox;
+        norm->addItem(QString::fromUtf8("– eigene Maße –"));
+        struct Preset { QString text; int kind; double dia, depth, cbd, cbdepth, csd; bool through; QString tip; };
+        auto presets = std::make_shared<std::vector<Preset>>();
+        for (const auto& m : fw::metricSizes()) {
+            const QString n = QString::fromUtf8(m.name);
+            if (m.insertLen > 0)
+                presets->push_back({QString::fromUtf8("Einschmelzmutter %1").arg(n), 0, m.insertHole, m.insertLen + 1.0, 0, 0, 0, false,
+                                    QString::fromUtf8("Aufnahme Ø %1 mm, %2 mm tief (Einsatz %3 mm lang + 1 mm). Richtwerte – je nach Hersteller anpassen.")
+                                        .arg(QLocale(QLocale::German).toString(m.insertHole), QLocale(QLocale::German).toString(m.insertLen + 1.0),
+                                             QLocale(QLocale::German).toString(m.insertLen))});
+        }
+        for (const auto& m : fw::metricSizes())
+            presets->push_back({QString::fromUtf8("Durchgangsbohrung %1").arg(QString::fromUtf8(m.name)), 0, m.clearance, 10, 0, 0, 0, true,
+                                QString::fromUtf8("ISO 273 mittel: Ø %1 mm").arg(QLocale(QLocale::German).toString(m.clearance))});
+        for (const auto& m : fw::metricSizes())
+            presets->push_back({QString::fromUtf8("Zylinderschraube %1 versenkt (ISO 4762)").arg(QString::fromUtf8(m.name)), 1, m.clearance, 10,
+                                m.headD + 1.0, m.headK + 0.4, 0, true,
+                                QString::fromUtf8("Senkung Ø %1 mm, %2 mm tief für den Kopf").arg(QLocale(QLocale::German).toString(m.headD + 1.0),
+                                                                                                  QLocale(QLocale::German).toString(m.headK + 0.4))});
+        for (const auto& m : fw::metricSizes())
+            presets->push_back({QString::fromUtf8("Senkschraube %1 (ISO 10642)").arg(QString::fromUtf8(m.name)), 2, m.clearance, 10, 0, 0, m.cskD + 0.4, true,
+                                QString::fromUtf8("Kegelsenkung 90°, Ø %1 mm").arg(QLocale(QLocale::German).toString(m.cskD + 0.4))});
+        for (const auto& m : fw::metricSizes())
+            presets->push_back({QString::fromUtf8("Muttertasche %1 (ISO 4032)").arg(QString::fromUtf8(m.name)), 3, m.clearance, 10,
+                                m.nutS + 0.3, m.nutM + 0.3, 0, true,
+                                QString::fromUtf8("Sechskant SW %1 mm, %2 mm tief, dazu Durchgangsbohrung").arg(QLocale(QLocale::German).toString(m.nutS + 0.3),
+                                                                                                             QLocale(QLocale::German).toString(m.nutM + 0.3))});
+        for (auto [md, mh] : {std::pair{5.0, 2.0}, {6.0, 3.0}, {8.0, 2.0}, {8.0, 3.0}, {10.0, 2.0}, {10.0, 3.0}, {12.0, 3.0}, {15.0, 3.0}, {20.0, 3.0}})
+            presets->push_back({QString::fromUtf8("Magnet %1 × %2").arg(QLocale(QLocale::German).toString(md), QLocale(QLocale::German).toString(mh)), 0,
+                                md + 0.2, mh + 0.2, 0, 0, 0, false, QString::fromUtf8("Tasche Ø %1 mm, %2 mm tief (je 0,2 mm Luft)")
+                                    .arg(QLocale(QLocale::German).toString(md + 0.2), QLocale(QLocale::German).toString(mh + 0.2))});
+        for (const auto& pr : *presets) norm->addItem(pr.text);
+        norm->setToolTip(QString::fromUtf8("Normteil wählen: setzt Typ, Durchmesser und Tiefe passend für den 3D-Druck"));
+        auto* normInfo = new QLabel;
+        normInfo->setWordWrap(true);
+        normInfo->setStyleSheet("color: #5a6270;");
+        type->addRow("Normteil", norm);
+        type->addRow("", normInfo);
         auto* kindGroup = new QButtonGroup(m_panel);
         type->addRow("Senkung", PropertyPanel::choiceRow(kindGroup,
-            {{holeTypeIcon(0), "Keine"}, {holeTypeIcon(1), "Senkung"}, {holeTypeIcon(2), "Kegelsenkung"}}, static_cast<int>(h->kind)));
+            {{holeTypeIcon(0), "Keine"}, {holeTypeIcon(1), "Senkung"}, {holeTypeIcon(2), "Kegelsenkung"}, {holeTypeIcon(3), "Muttertasche"}},
+            static_cast<int>(h->kind)));
         auto* dia = paramEdit(f, "dia", h->diameter, "mm", evaluator());
         type->addRow("Durchmesser", dia);
         auto* cbd = paramEdit(f, "cbd", h->cbDiameter, "mm", evaluator());
@@ -2990,8 +3032,9 @@ bool MainWindow::buildModifyPanel(const fw::FeaturePtr& f)
             fitSec->setRowVisible(fitInfo, fk != fw::FitKind::None);
             fitClr->setEnabled(fk == fw::FitKind::Custom);
             fitInfo->setText(QString::fromUtf8("Ø %1 mm").arg(QLocale(QLocale::German).toString(h->drillDiameter(), 'f', 2)));
-            type->setRowVisible(cbd, k == 1);
-            type->setRowVisible(cbdepth, k == 1);
+            type->setRowVisible(cbd, k == 1 || k == 3);
+            type->setRowVisible(cbdepth, k == 1 || k == 3);
+            type->setRowVisible(normInfo, !normInfo->text().isEmpty());
             type->setRowVisible(csd, k == 2);
             type->setRowVisible(csangle, k == 2);
             const bool through = endGroup->checkedId() == 1;
@@ -3032,6 +3075,23 @@ bool MainWindow::buildModifyPanel(const fw::FeaturePtr& f)
             apply();
         });
         connect(fitClr, &QDoubleSpinBox::valueChanged, m_panel, apply);
+        connect(norm, &QComboBox::currentIndexChanged, m_panel, [=](int i) {
+            if (i <= 0 || i > static_cast<int>(presets->size())) { normInfo->clear(); layoutRows(); return; }
+            const Preset& pr = (*presets)[static_cast<size_t>(i - 1)];
+            kindGroup->button(pr.kind)->setChecked(true);
+            dia->setValue(pr.dia);
+            depth->setValue(pr.depth);
+            if (pr.kind == 1 || pr.kind == 3) { cbd->setValue(pr.cbd); cbdepth->setValue(pr.cbdepth); }
+            if (pr.kind == 2) { csd->setValue(pr.csd); csangle->setValue(90); }
+            endGroup->button(pr.through ? 1 : 0)->setChecked(true);
+            tipGroup->button(0)->setChecked(true); // flacher Grund: Einsatz bzw. Magnet liegt plan auf
+            {
+                QSignalBlocker b(fitBox);
+                fitBox->setCurrentIndex(0);
+            }
+            normInfo->setText(pr.tip);
+            apply();
+        });
         layoutRows();
         m_editDistance = dia; // erhaelt den Fokus
         return true;

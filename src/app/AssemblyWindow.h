@@ -46,6 +46,9 @@ private:
     bool maybeSave();
 
     void cmdPlace();
+    void cmdLibrary();
+    void cmdBom();
+    void placeComponents(std::vector<fw::Component> comps);
     void cmdConstraint();
     void cmdMove(int idx);
     void cmdToggleGround(int idx);

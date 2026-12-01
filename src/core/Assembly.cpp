@@ -3,6 +3,7 @@
 #include "core/ImportFeature.h"
 #include "core/ModifyFeatures.h"
 #include "core/PartDocument.h"
+#include "core/StandardParts.h"
 
 #include <BRepAdaptor_Curve.hxx>
 #include <BRepAdaptor_Surface.hxx>
@@ -259,6 +260,17 @@ bool Assembly::loadComponent(Component& c, const std::string& baseDir)
 {
     c.shape.Nullify();
     c.error.clear();
+    if (isStdPartRef(c.file)) {
+        StdPartSpec spec;
+        if (!StdPartSpec::fromText(c.file, spec)) { c.error = "Normteil unbekannt: " + c.file; return false; }
+        try {
+            c.shape = makeStdPart(spec);
+        } catch (const std::exception& e) {
+            c.error = e.what();
+            return false;
+        }
+        return !c.shape.IsNull();
+    }
     std::filesystem::path p = u8(c.file);
     if (p.is_relative() && !baseDir.empty()) p = u8(baseDir) / p;
     std::string ext = p.extension().u8string();

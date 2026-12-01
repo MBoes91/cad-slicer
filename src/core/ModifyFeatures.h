@@ -15,7 +15,7 @@ namespace fw {
 // gebohrt entgegen der Skizzennormalen (umkehrbar).
 class HoleFeature : public Feature, public ToolFeature {
 public:
-    enum class Kind { Simple, Counterbore, Countersink };   // Einfach, Senkung, Kegelsenkung
+    enum class Kind { Simple, Counterbore, Countersink, HexPocket };   // Einfach, Senkung, Kegelsenkung, Muttertasche (Schluesselweite = cbDiameter)
     HoleFeature(std::string name, SketchPtr sketch);
 
     FeatureType type() const override { return FeatureType::Hole; }

@@ -7,6 +7,7 @@
 #include "core/Fit.h"
 #include "core/Drawing.h"
 #include "core/Assembly.h"
+#include "core/StandardParts.h"
 #include "core/WorkFeatures.h"
 #include "core/SketchOps.h"
 #include "core/SketchText.h"
@@ -651,6 +652,81 @@ static void testAssembly()
     }
     std::error_code ec;
     fs::remove_all(dir, ec);
+}
+
+static void testStandardParts()
+{
+    using fw::StdKind;
+    for (int k = 0; k <= static_cast<int>(StdKind::Bearing); ++k) {
+        fw::StdPartSpec s;
+        s.kind = static_cast<StdKind>(k);
+        s.size = s.kind == StdKind::Bearing ? "608" : "M3";
+        s.length = s.kind == StdKind::Magnet ? 8 : 12;
+        s.height = 3;
+        const TopoDS_Shape sh = fw::makeStdPart(s);
+        const double v = volume(sh);
+        std::printf("Normteil %s: %.1f mm3\n", s.displayName().c_str(), v);
+        CHECK(!sh.IsNull() && v > 1.0);
+        fw::StdPartSpec back;
+        CHECK(fw::StdPartSpec::fromText(s.toText(), back) && back.kind == s.kind && back.size == s.size && back.length == s.length);
+    }
+    // Schraube M3x12: Schaft 12 lang unter z = 0, Kopf 3 hoch darueber
+    {
+        fw::StdPartSpec s;
+        const TopoDS_Shape sh = fw::makeStdPart(s = fw::StdPartSpec{fw::StdKind::SocketScrew, "M3", 12, 0});
+        Bnd_Box bb;
+        BRepBndLib::Add(sh, bb);
+        double x0, y0, z0, x1, y1, z1;
+        bb.Get(x0, y0, z0, x1, y1, z1);
+        CHECK(std::abs(z0 + 12) < 0.05 && std::abs(z1 - 3) < 0.05 && std::abs(x1 - x0 - 5.5) < 0.05);
+    }
+    // Sechskantmutter M3: Schluesselweite 5,5
+    {
+        const TopoDS_Shape sh = fw::makeStdPart(fw::StdPartSpec{fw::StdKind::HexNut, "M3", 0, 0});
+        Bnd_Box bb;
+        BRepBndLib::Add(sh, bb);
+        double x0, y0, z0, x1, y1, z1;
+        bb.Get(x0, y0, z0, x1, y1, z1);
+        CHECK(std::abs((y1 - y0) - 5.5) < 0.05 && std::abs((z1 - z0) - 2.4) < 0.05);
+    }
+    // Normteil in der Baugruppe
+    {
+        fw::Assembly a;
+        fw::Component c;
+        c.name = "ISO 4762 M3x12:1";
+        c.file = fw::StdPartSpec{fw::StdKind::SocketScrew, "M3", 12, 0}.toText();
+        a.components.push_back(c);
+        a.loadAll("");
+        CHECK(!a.components[0].shape.IsNull() && a.components[0].error.empty());
+        fw::Assembly b;
+        CHECK(b.fromText(a.toText("/tmp")));
+        CHECK(b.components.size() == 1 && b.components[0].file == c.file);
+    }
+    // Bohrung mit Muttertasche: Volumen = Sechskant + Bohrung (durch)
+    {
+        fw::PartDocument doc;
+        auto sk = std::make_shared<fw::Sketch>("Skizze1", fw::SketchPlane::XY);
+        sk->addRectangle(0, 0, 20, 20);
+        doc.addFeature(sk);
+        doc.addFeature(std::make_shared<fw::ExtrudeFeature>("Extrusion1", sk, 10.0));
+        CHECK(doc.recompute());
+        const double v0 = volume(doc.body());
+        auto hs = std::make_shared<fw::Sketch>("Skizze2", fw::SketchPlane::XY, 10.0);
+        hs->geometry().points[static_cast<size_t>(hs->geometry().addPoint(10, 10))].center = true;
+        doc.addFeature(hs);
+        auto h = std::make_shared<fw::HoleFeature>("Bohrung1", hs);
+        h->kind = fw::HoleFeature::Kind::HexPocket;
+        h->diameter = 3.4;
+        h->throughAll = true;
+        h->cbDiameter = 5.8;
+        h->cbDepth = 2.7;
+        doc.addFeature(h);
+        CHECK(doc.recompute());
+        const double hexA = std::sqrt(3.0) / 2 * 5.8 * 5.8;
+        const double expect = hexA * 2.7 + M_PI * 1.7 * 1.7 * (10 - 2.7);
+        std::printf("Muttertasche: %.2f mm3 entfernt (erwartet %.2f)\n", v0 - volume(doc.body()), expect);
+        CHECK(std::abs(v0 - volume(doc.body()) - expect) < 0.5);
+    }
 }
 
 static void testRevolve()
@@ -2378,6 +2454,7 @@ int main()
     testVariants();
     testDrawing();
     testAssembly();
+    testStandardParts();
     testPlacement();
     testSplit();
     testBranchedProfile();
