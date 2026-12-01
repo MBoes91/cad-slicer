@@ -1,4 +1,5 @@
 #include "app/OcctView.h"
+#include "app/SpaceMouse.h"
 
 #include <Aspect_DisplayConnection.hxx>
 #include <Graphic3d_Camera.hxx>
@@ -72,6 +73,62 @@ OcctView::OcctView(QWidget* parent) : QWidget(parent)
     g.Bind(Aspect_VKeyMouse_RightButton | Aspect_VKeyFlags_CTRL | Aspect_VKeyFlags_ALT, AIS_MouseGesture_Zoom);
     g.Bind(Aspect_VKeyMouse_LeftButton | Aspect_VKeyFlags_SHIFT, AIS_MouseGesture_SelectRectangle);
     SetAllowRotation(true);
+
+    // SpaceMouse: nur die Ansicht im aktiven Fenster folgt
+    auto* sm = SpaceMouse::instance();
+    connect(sm, &SpaceMouse::motion, this, [this](double tx, double ty, double tz, double rx, double ry, double rz, double dt) {
+        if (isVisible() && (window()->isActiveWindow() || SpaceMouse::instance()->testMode())) spaceNavigate(tx, ty, tz, rx, ry, rz, dt);
+    });
+    connect(sm, &SpaceMouse::buttonPressed, this, [this](int bit) {
+        if (!isVisible() || !window()->isActiveWindow()) return;
+        // Tasten wie bei 3Dconnexion: links Startansicht, rechts Einpassen; Pro: T/R/F
+        if (bit == 0) homeView();
+        else if (bit == 1) fitAll();
+        else if (bit == 2) setStandardView(V3d_TypeOfOrientation_Zup_Top);
+        else if (bit == 4) setStandardView(V3d_TypeOfOrientation_Zup_Right);
+        else if (bit == 5) setStandardView(V3d_TypeOfOrientation_Zup_Front);
+    });
+}
+
+void OcctView::spaceNavigate(double tx, double ty, double tz, double rx, double ry, double rz, double dt)
+{
+    if (m_view.IsNull()) return;
+    const Handle(Graphic3d_Camera)& cam = m_view->Camera();
+    gp_Pnt eye = cam->Eye(), center = cam->Center();
+    gp_Dir up = cam->Up();
+    const gp_Dir dir = cam->Direction();
+    const gp_Dir right = dir.Crossed(up);
+    // Verschieben: bei voller Auslenkung etwa eine Ansichtsbreite je Sekunde
+    Standard_Real w = 0, h = 0;
+    m_view->Size(w, h);
+    const gp_Vec pan = gp_Vec(right) * (-tx * w * 0.8 * dt) + gp_Vec(up) * (-ty * h * 0.8 * dt);
+    eye.Translate(pan);
+    center.Translate(pan);
+    // Drehen um den Mittelpunkt der Ansicht: bei voller Auslenkung etwa 180 Grad je Sekunde
+    const double k = M_PI * dt;
+    gp_Trsf t;
+    if (rx != 0) { gp_Trsf r; r.SetRotation(gp_Ax1(center, right), -rx * k); t = r * t; }
+    if (ry != 0) {
+        // Mit gehaltenem Horizont um die senkrechte Weltachse (wie ein Drehteller), sonst um die Bildschirm-Hochachse
+        const bool horizon = SpaceMouse::instance()->options().horizon;
+        gp_Trsf r;
+        r.SetRotation(gp_Ax1(center, horizon ? gp_Dir(0, 0, 1) : up), -ry * k);
+        t = r * t;
+    }
+    if (rz != 0) { gp_Trsf r; r.SetRotation(gp_Ax1(center, dir), rz * k); t = r * t; }
+    eye.Transform(t);
+    up.Transform(t);
+    cam->SetEyeAndCenter(eye, center);
+    cam->SetUp(up);
+    cam->OrthogonalizeUp();
+    // Zoomen: bei voller Auslenkung etwa Faktor 3 je Sekunde
+    if (tz != 0) {
+        const double f = std::exp(-tz * 1.1 * dt);
+        if (cam->IsOrthographic()) cam->SetScale(cam->Scale() * f);
+        else cam->SetDistance(std::max(1e-3, cam->Distance() * f));
+    }
+    m_view->AutoZFit();
+    redraw();
 }
 
 OcctView::~OcctView() = default;

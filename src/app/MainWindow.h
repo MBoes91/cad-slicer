@@ -320,6 +320,7 @@ private:
     void cmdPrintCheck();
     void cmdCalibrate();
     void cmdCost();
+    void cmdSpaceMouse();
     QString gcodeBaseName();
     void cmdSaveToSd();
     bool cmdPrinterSetup();

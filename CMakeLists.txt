@@ -51,6 +51,7 @@ add_library(formwerk_core STATIC
   src/core/StandardParts.cpp
   src/core/Zip.cpp
   src/core/ThreeMF.cpp
+  src/core/SpaceMouseHid.cpp
   src/core/SheetMetal.cpp
   src/core/Thread.cpp
   src/core/WorkFeatures.cpp
@@ -100,6 +101,7 @@ if(FORMWERK_BUILD_APP)
     src/app/CheckPreview.cpp
     src/app/PrinterLink.cpp
     src/app/PrinterMonitor.cpp
+    src/app/SpaceMouse.cpp
     src/app/DrawingView.cpp
     src/app/AssemblyWindow.cpp
     src/app/PartLibrary.cpp

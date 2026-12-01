@@ -760,6 +760,30 @@ void paint(Icon kind, QPainter& p)
         p.drawLine(QPointF(46, 46), QPointF(52, 49));
         break;
     }
+    case Icon::SpaceMouse: {
+        // 3D-Maus: flacher Sockel, Kappe darauf, Drehpfeil darueber
+        p.setPen(QPen(kInk, kPen));
+        p.setBrush(QColor(52, 58, 68));
+        p.drawEllipse(QRectF(6, 38, 52, 18));
+        p.drawRect(QRectF(6, 44, 52, 3));
+        p.setPen(Qt::NoPen);
+        p.drawRect(QRectF(7, 40, 50, 6));
+        p.setPen(QPen(kInk, kPen));
+        p.setBrush(QColor(150, 160, 175));
+        p.drawRect(QRectF(19, 30, 26, 14));
+        p.drawEllipse(QRectF(19, 38, 26, 10));
+        p.setPen(Qt::NoPen);
+        p.drawRect(QRectF(20, 34, 24, 9));
+        p.setPen(QPen(kInk, kPen));
+        p.setBrush(QColor(196, 204, 216));
+        p.drawEllipse(QRectF(19, 25, 26, 10));
+        p.setPen(QPen(QColor(36, 86, 160), 2.6, Qt::SolidLine, Qt::RoundCap));
+        p.setBrush(Qt::NoBrush);
+        p.drawArc(QRectF(12, 6, 40, 18), 200 * 16, 140 * 16);
+        p.drawLine(QPointF(48.5, 19), QPointF(52, 13));
+        p.drawLine(QPointF(48.5, 19), QPointF(43, 17));
+        break;
+    }
     case Icon::Monitor: {
         // Bildschirm mit Kamerabild (Teil auf dem Bett) und Fortschrittsbalken, Kamera oben rechts
         p.setPen(QPen(kInk, kPen));

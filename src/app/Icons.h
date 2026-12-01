@@ -13,7 +13,7 @@
 enum class Icon {
     Line, Arc, Dim, Finish, Cancel, Construction, Select, Pause, Sketch, Extrude, Revolve, Hole, Export, Home, Fit,
     Top, Front, Right, Slice, Save, Settings, Preview, Rect, Circle,
-    Pan, Zoom, Orbit, PrevView, NewDoc, OpenDoc, Disk, Measure, Update, PrintEnv, Shaded, Edges, Wire, Persp, Section, SheetFace, Flange, FlatPattern, History, Explode, Drive, Cost, Monitor, EndOfPart, Close,
+    Pan, Zoom, Orbit, PrevView, NewDoc, OpenDoc, Disk, Measure, Update, PrintEnv, Shaded, Edges, Wire, Persp, Section, SheetFace, Flange, FlatPattern, History, Explode, Drive, Cost, Monitor, SpaceMouse, EndOfPart, Close,
     Fillet, Chamfer, RectPattern, CircPattern, Mirror, Point, Shell, Polygon, Slot, SketchFillet,
     Rect3, RectCenter, Rect3Center, CircleTangent, Arc3, ArcTangent, PolygonOut, Split, SaveAll, Place, LayFlat,
     // Abhaengigkeiten

@@ -10,6 +10,7 @@
 #include "app/CheckPreview.h"
 #include "app/PrinterLink.h"
 #include "app/PrinterMonitor.h"
+#include "app/SpaceMouse.h"
 #include "slicer/Calibration.h"
 #include "slicer/Cost.h"
 #include "core/ThreeMF.h"
@@ -76,6 +77,7 @@
 #include <QLabel>
 #include <QLocale>
 #include <QGridLayout>
+#include <QGroupBox>
 #include <QMenu>
 #include <tuple>
 #include <cstdio>
@@ -341,6 +343,18 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent)
     });
     buildRibbon();
     buildBrowser();
+    // 3D-Maus ueber Raw Input (Windows); FORMWERK_SPACEMOUSE_TEST spielt zum Pruefen ohne Geraet Bewegungen ab
+    QTimer::singleShot(0, this, [this] { SpaceMouse::instance()->attach(this); });
+    if (qEnvironmentVariableIsSet("FORMWERK_SPACEMOUSE_TEST")) {
+        const QStringList v = qEnvironmentVariable("FORMWERK_SPACEMOUSE_TEST").split(',');
+        if (v.size() == 6)
+            QTimer::singleShot(4000, this, [v] {
+                fw::SpaceMouseState st;
+                for (int i = 0; i < 3; ++i) { st.t[static_cast<size_t>(i)] = v[i].toDouble(); st.r[static_cast<size_t>(i)] = v[i + 3].toDouble(); }
+                SpaceMouse::instance()->inject(st);
+                QTimer::singleShot(1000, SpaceMouse::instance(), [] { SpaceMouse::instance()->inject(fw::SpaceMouseState{}); });
+            });
+    }
     buildFileMenu();
 
     // Zuletzt verwendetes Druckprofil wiederherstellen
@@ -783,6 +797,120 @@ void MainWindow::cmdMeasure()
         m_doc.setMaterial(mat);
         recordChange();
     }
+}
+
+// --- SpaceMouse -----------------------------------------------------------------------------
+
+void MainWindow::cmdSpaceMouse()
+{
+    SpaceMouse* sm = SpaceMouse::instance();
+    sm->rescan();
+    QDialog dlg(this);
+    dlg.setWindowTitle("SpaceMouse");
+    auto* v = new QVBoxLayout(&dlg);
+    auto* status = new QLabel;
+    status->setWordWrap(true);
+    if (!sm->supported())
+        status->setText(QString::fromUtf8("Die SpaceMouse wird unter Windows unterstützt."));
+    else if (sm->deviceName().isEmpty())
+        status->setText(QString::fromUtf8("<b>Kein Gerät gefunden.</b> SpaceMouse anstecken (bzw. Funkempfänger) und den Dialog neu öffnen."));
+    else
+        status->setText(QString::fromUtf8("<b>Gefunden: %1</b><br>Kappe bewegen: die Balken unten zeigen die Achsen.").arg(sm->deviceName()));
+    v->addWidget(status);
+
+    fw::SpaceMouseOptions opt = sm->options();
+    auto* form = new QFormLayout;
+    auto* speed = new QSlider(Qt::Horizontal);
+    speed->setRange(10, 300);
+    speed->setValue(static_cast<int>(opt.speed * 100));
+    auto* speedLabel = new QLabel;
+    auto* speedRow = new QHBoxLayout;
+    speedRow->addWidget(speed, 1);
+    speedRow->addWidget(speedLabel);
+    form->addRow("Empfindlichkeit", speedRow);
+    auto* pan = new QCheckBox("Verschieben");
+    auto* zoom = new QCheckBox("Zoomen");
+    auto* rot = new QCheckBox("Drehen");
+    auto* dom = new QCheckBox(QString::fromUtf8("Nur stärkste Achse"));
+    dom->setToolTip(QString::fromUtf8("Nur die Bewegung mit dem größten Ausschlag verwenden – hilft am Anfang gegen ungewolltes Mitdrehen"));
+    pan->setChecked(opt.pan);
+    zoom->setChecked(opt.zoom);
+    rot->setChecked(opt.rotate);
+    dom->setChecked(opt.dominant);
+    auto* hor = new QCheckBox("Horizont halten");
+    hor->setToolTip(QString::fromUtf8("Kappe drehen dreht das Modell um die senkrechte Achse, ohne es schief zu stellen"));
+    hor->setChecked(opt.horizon);
+    auto* modes = new QHBoxLayout;
+    for (QCheckBox* c : {pan, zoom, rot, dom, hor}) modes->addWidget(c);
+    modes->addStretch();
+    form->addRow("Bewegungen", modes);
+    v->addLayout(form);
+
+    // Je Achse: Live-Balken und "umkehren"
+    auto* grid = new QGridLayout;
+    const QStringList names = {QString::fromUtf8("Links/rechts"), "Hoch/runter", "Zoom (vor/zurück)", QString::fromUtf8("Kippen"),
+                               "Drehen", "Rollen"};
+    std::vector<QProgressBar*> bars;
+    std::vector<QCheckBox*> inv;
+    for (int i = 0; i < 6; ++i) {
+        grid->addWidget(new QLabel(names[i]), i, 0);
+        auto* b = new QProgressBar;
+        b->setRange(-100, 100);
+        b->setValue(0);
+        b->setTextVisible(false);
+        b->setFixedHeight(12);
+        grid->addWidget(b, i, 1);
+        auto* c = new QCheckBox("umkehren");
+        c->setChecked(opt.invert[static_cast<size_t>(i)]);
+        grid->addWidget(c, i, 2);
+        bars.push_back(b);
+        inv.push_back(c);
+    }
+    grid->setColumnStretch(1, 1);
+    auto* axes = new QGroupBox("Achsen");
+    axes->setLayout(grid);
+    v->addWidget(axes);
+    auto* buttons = new QLabel;
+    v->addWidget(buttons);
+    auto* hint = new QLabel(QString::fromUtf8("Das Modell folgt der Kappe wie in Inventor. Tasten: links Startansicht, rechts Einpassen "
+                                              "(SpaceMouse Pro zusätzlich Oben/Rechts/Vorne). Läuft direkt über Windows (Raw Input), "
+                                              "ein 3Dconnexion-Treiber ist nicht nötig."));
+    hint->setWordWrap(true);
+    hint->setStyleSheet("color: gray");
+    v->addWidget(hint);
+    auto* bb = new QDialogButtonBox(QDialogButtonBox::Close);
+    QObject::connect(bb, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+    v->addWidget(bb);
+
+    auto apply = [&] {
+        fw::SpaceMouseOptions o = sm->options();
+        o.speed = speed->value() / 100.0;
+        o.pan = pan->isChecked();
+        o.zoom = zoom->isChecked();
+        o.rotate = rot->isChecked();
+        o.dominant = dom->isChecked();
+        o.horizon = hor->isChecked();
+        for (size_t i = 0; i < 6; ++i) o.invert[i] = inv[i]->isChecked();
+        sm->setOptions(o);
+        speedLabel->setText(QString::fromUtf8("%1 %").arg(speed->value()));
+    };
+    apply();
+    QObject::connect(speed, &QSlider::valueChanged, &dlg, apply);
+    for (QCheckBox* c : {pan, zoom, rot, dom, hor}) QObject::connect(c, &QCheckBox::toggled, &dlg, apply);
+    for (QCheckBox* c : inv) QObject::connect(c, &QCheckBox::toggled, &dlg, apply);
+    auto live = [&] {
+        const fw::SpaceMouseMotion m = fw::spaceMouseMotion(sm->state(), sm->options());
+        const double vals[6] = {m.tx, m.ty, m.tz, m.rx, m.ry, m.rz};
+        const double sp = std::max(0.1, sm->options().speed);
+        for (int i = 0; i < 6; ++i) bars[static_cast<size_t>(i)]->setValue(static_cast<int>(std::clamp(vals[i] / sp, -1.0, 1.0) * 100));
+        QStringList pressed;
+        for (int bit = 0; bit < 32; ++bit)
+            if ((sm->state().buttons >> bit) & 1u) pressed << QString::number(bit + 1);
+        buttons->setText(QString::fromUtf8("Gedrückte Tasten: %1").arg(pressed.isEmpty() ? QString::fromUtf8("–") : pressed.join(", ")));
+    };
+    live();
+    QObject::connect(sm, &SpaceMouse::rawChanged, &dlg, live);
+    dlg.exec();
 }
 
 // --- Kostenrechnung ------------------------------------------------------------------------
@@ -1801,6 +1929,8 @@ void MainWindow::buildRibbon()
     auto* aPersp = act("Perspektive", Icon::Persp, {}, [] {});
     aPersp->setCheckable(true);
     connect(aPersp, &QAction::toggled, this, [this](bool on) { m_view->setPerspective(on); });
+    auto* aSpaceMouse = act("SpaceMouse", Icon::SpaceMouse, {}, [this] { cmdSpaceMouse(); });
+    aSpaceMouse->setToolTip(QString::fromUtf8("3Dconnexion SpaceMouse: Empfindlichkeit, Achsen und Tasten einstellen, Gerät prüfen"));
     auto* aSection = m_actSection = act("Schnitt-\nansicht", Icon::Section, QKeySequence("Ctrl+Shift+S"), [] {});
     aSection->setCheckable(true);
     aSection->setToolTip(QString::fromUtf8("Schnittansicht: Modell an einer Ebene aufschneiden, um Innenleben und Wandstärken zu sehen"));
@@ -2098,7 +2228,8 @@ void MainWindow::buildRibbon()
     m_ribbon->addTab(makeRibbonPage({makePanel("Darstellung", {m_styleShaded, m_styleEdges, m_styleWire, aPersp}),
                                      makePanel("Navigieren", {aPan, aZoom, aOrbit, aFit, aPrev, aHome}),
                                      makePanel("Ansichten", {aTop, aFront, aRight}),
-                                     makePanel("Schnitt", {aSection})}),
+                                     makePanel("Schnitt", {aSection}),
+                                     makePanel("3D-Maus", {aSpaceMouse})}),
                      "Ansicht");
     m_ribbon->addTab(makeRibbonPage({makePanel("Fertigung", {aPrintEnv})}), "Umgebungen");
 

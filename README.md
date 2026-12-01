@@ -68,6 +68,7 @@ Technik: C++17, Qt 6 (Oberfläche), OpenCascade (CAD-Kernel), Clipper (2D-Polygo
 - Kostenrechnung (3D-Druck › Kosten): Filament, Strom (Leistung × Strompreis), Verschleiß je Stunde und Aufschlag, Summe und Preis je Teil; Werte im Druckprofil speicherbar
 - 3MF: öffnen und importieren (auch mehrere Objekte, Farben, Teilmodelle wie bei Bambu/Orca) und exportieren (Datei › Exportieren oder G-Code-Menü) samt Farben und Druckprofil; Einstellungen aus PrusaSlicer- und Orca/Bambu-Projekten werden auf Wunsch übernommen
 - Druckermonitor (3D-Druck › Druckermonitor): Kamerabild, Fortschritt, Schicht, Z, Restzeit und Temperaturverlauf von OctoPrint oder Klipper/Moonraker; Druck anhalten, fortsetzen oder abbrechen; Kamera wird automatisch gefunden oder in der Druckerverbindung eingetragen
+- 3Dconnexion SpaceMouse (Windows, ohne Treiber-SDK): Modell folgt der Kappe, Horizont halten, nur stärkste Achse, Empfindlichkeit und Achsen umkehren unter Ansicht › SpaceMouse; Tasten für Startansicht und Einpassen
 - Brücken erkennen: Flächen über Luft werden in einem Zug von Auflage zu Auflage gedruckt (Richtung automatisch, eigene Geschwindigkeit, Lüfter und Fluss), in der Vorschau blau
 - Überhänge: Wandabschnitte, die steiler als der eingestellte Winkel (Standard 45°) überstehen, werden langsamer und mit voller Kühlung gedruckt, in der Vorschau gelb
 - Glätten (Ironing): Oberseiten werden mit der heißen Düse und wenig Material (Standard 12 %) in 0,1-mm-Bahnen nachgefahren, wahlweise alle Oberseiten oder nur die oberste Fläche

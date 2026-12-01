@@ -46,6 +46,8 @@ public:
     void previousView();
     bool hasPreviousView() const;
     void setPerspective(bool on);
+    // 3D-Maus: Ansicht um die Werte je Sekunde mal dt bewegen (Objekt folgt der Kappe)
+    void spaceNavigate(double tx, double ty, double tz, double rx, double ry, double rz, double dt);
 
     // Schnittansicht: Ebene senkrecht zur Achse (0 = X, 1 = Y, 2 = Z) an Position pos;
     // flip zeigt die andere Seite. Schnittflaechen werden schraffiert gefuellt.

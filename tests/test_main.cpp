@@ -33,6 +33,7 @@
 #include "slicer/Cost.h"
 #include "core/Zip.h"
 #include "core/ThreeMF.h"
+#include "core/SpaceMouseHid.h"
 #include <BRepBuilderAPI_Transform.hxx>
 
 #include <BRepGProp.hxx>
@@ -784,6 +785,43 @@ static void testStandardParts()
         std::printf("Muttertasche: %.2f mm3 entfernt (erwartet %.2f)\n", v0 - volume(doc.body()), expect);
         CHECK(std::abs(v0 - volume(doc.body()) - expect) < 0.5);
     }
+}
+
+static void testSpaceMouse()
+{
+    fw::SpaceMouseState st;
+    // Bericht 1 alt (7 Bytes): x = +175 (halb rechts), y = -350 (ganz nach vorne), z = 0
+    const unsigned char t1[] = {1, 175, 0, 0xA2, 0xFE, 0, 0};
+    CHECK(fw::parseSpaceMouseReport(t1, sizeof(t1), st));
+    CHECK(std::abs(st.t[0] - 0.5) < 1e-9 && std::abs(st.t[1] + 1.0) < 1e-9 && st.t[2] == 0);
+    // Bericht 2: Drehung rz = +350
+    const unsigned char r2[] = {2, 0, 0, 0, 0, 0x5E, 0x01};
+    CHECK(fw::parseSpaceMouseReport(r2, sizeof(r2), st) && std::abs(st.r[2] - 1.0) < 1e-9);
+    // Bericht 1 neu (13 Bytes) mit Verschiebung und Drehung, Wert ueber 350 erweitert den Bereich
+    const unsigned char t13[] = {1, 0, 0, 0, 0, 0xF4, 0x01, 0, 0, 0, 0, 0, 0};
+    CHECK(fw::parseSpaceMouseReport(t13, sizeof(t13), st) && st.range == 500 && std::abs(st.t[2] - 1.0) < 1e-9 && st.r[2] == 0);
+    // Tasten
+    uint32_t changed = 0;
+    const unsigned char k3[] = {3, 2, 0, 0, 0};
+    CHECK(fw::parseSpaceMouseReport(k3, sizeof(k3), st, &changed) && st.buttons == 2 && changed == 2);
+    CHECK(!fw::parseSpaceMouseReport(k3, 1, st));
+    CHECK(fw::spaceMouseName(0x256f, 0xc635) == "SpaceMouse Compact" && fw::spaceMouseName(0x1234, 0xc635).empty());
+    // Abbildung: Kappe nach rechts = rechts, nach vorne = heranzoomen, Totzone, nur staerkste Achse, Umkehren
+    fw::SpaceMouseState s;
+    s.t = {1.0, -1.0, 0.02};
+    fw::SpaceMouseOptions o;
+    fw::SpaceMouseMotion m = fw::spaceMouseMotion(s, o);
+    CHECK(std::abs(m.tx - 1.0) < 1e-9 && std::abs(m.tz - 1.0) < 1e-9 && m.ty == 0);
+    s.t = {0.3, -0.9, 0};
+    o.dominant = true;
+    m = fw::spaceMouseMotion(s, o);
+    CHECK(m.tx == 0 && m.tz > 0.8);
+    o.dominant = false;
+    o.invert[0] = true;
+    o.zoom = false;
+    o.speed = 2;
+    m = fw::spaceMouseMotion(s, o);
+    CHECK(m.tx < 0 && m.tz == 0);
 }
 
 static void testThreeMF()
@@ -2736,6 +2774,7 @@ int main()
     testStandardParts();
     testSheetMetal();
     testThreeMF();
+    testSpaceMouse();
     testAutoOrient();
     testPlacement();
     testSplit();
