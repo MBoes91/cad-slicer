@@ -11,6 +11,7 @@
 #include "app/PrinterLink.h"
 #include "slicer/Calibration.h"
 #include "slicer/Cost.h"
+#include "core/ThreeMF.h"
 #include "slicer/Settings.h"
 #include "core/PrintPlacement.h"
 #include "core/Thread.h"
@@ -115,6 +116,19 @@
 #include <QVBoxLayout>
 
 namespace {
+
+// Importiertes Dreiecksnetz (STL/3MF)? Dann keine Flaechenkanten zeichnen, sonst sieht man nur Dreiecke.
+bool isTriangleMesh(const TopoDS_Shape& shape)
+{
+    int faces = 0, triangles = 0;
+    for (TopExp_Explorer ex(shape, TopAbs_FACE); ex.More() && faces < 300; ex.Next()) {
+        ++faces;
+        int edges = 0;
+        for (TopExp_Explorer e(ex.Current(), TopAbs_EDGE); e.More() && edges < 4; e.Next()) ++edges;
+        if (edges == 3) ++triangles;
+    }
+    return faces >= 20 && triangles * 10 >= faces * 9;
+}
 
 QWidget* makePanel(const QString& title, const QList<QAction*>& actions)
 {
@@ -512,7 +526,7 @@ void MainWindow::applyBodyStyle()
 {
     const auto& ctx = m_view->context();
     if (ctx.IsNull() || m_bodyAis.IsNull()) return;
-    m_bodyAis->Attributes()->SetFaceBoundaryDraw(m_visualStyle == 1);
+    m_bodyAis->Attributes()->SetFaceBoundaryDraw(m_visualStyle == 1 && !isTriangleMesh(m_bodyAis->Shape()));
     m_bodyAis->SetToUpdate();
     if (ctx->IsDisplayed(m_bodyAis)) {
         ctx->SetDisplayMode(m_bodyAis, m_visualStyle == 2 ? AIS_WireFrame : AIS_Shaded, false);
@@ -1790,6 +1804,7 @@ void MainWindow::buildRibbon()
         menu->addAction(makeIcon(Icon::Save), QString::fromUtf8("G-Code speichern …"), this, [this] { cmdSaveGcode(); });
         menu->addAction(makeIcon(Icon::SdCard), QString::fromUtf8("Auf SD-Karte speichern"), this, [this] { cmdSaveToSd(); });
         menu->addAction(makeIcon(Icon::PrintSend), QString::fromUtf8("An Drucker senden (OctoPrint/Klipper) …"), this, [this] { cmdSendToPrinter(); });
+        menu->addAction(QString::fromUtf8("Als 3MF-Projekt speichern (für andere Slicer) …"), this, [this] { cmdExport3mf(); });
         menu->addSeparator();
         menu->addAction(QString::fromUtf8("Druckerverbindung einrichten …"), this, [this] { cmdPrinterSetup(); });
         menu->addAction(QString::fromUtf8("Druckerstatus abfragen"), this, [this] { m_printPoll->start(5000); pollPrinter(); });
@@ -2112,7 +2127,8 @@ void MainWindow::buildFileMenu()
     auto* exportMenu = menu->addMenu(makeIcon(Icon::Export), "Exportieren");
     QAction* aStl = exportMenu->addAction("STL-Datei …", this, [this] { cmdExportStl(); });
     QAction* aStep = exportMenu->addAction("STEP-Datei …", this, [this] { cmdExportStep(); });
-    auto* aImport = add(makeIcon(Icon::OpenDoc), "Importieren (STEP, STL) …", {}, [this] { cmdImport(); });
+    QAction* a3mf = exportMenu->addAction(QString::fromUtf8("3MF-Datei (mit Farben und Druckeinstellungen) …"), this, [this] { cmdExport3mf(); });
+    auto* aImport = add(makeIcon(Icon::OpenDoc), "Importieren (STEP, STL, 3MF) …", {}, [this] { cmdImport(); });
     menu->insertAction(exportMenu->menuAction(), aImport);
     QAction* aGcode = exportMenu->addAction("G-Code …", this, [this] { cmdSaveGcode(); });
     QAction* aDrawPdf = exportMenu->addAction(makeIcon(Icon::Drawing), "Zeichnung (PDF) …", this, [this] { cmdDrawing(); });
@@ -2121,7 +2137,7 @@ void MainWindow::buildFileMenu()
     add(QIcon(), "Beenden", QKeySequence("Ctrl+Q"), [this] { close(); });
     fileButton->setMenu(menu);
     updateRecentMenu();
-    for (QAction* a : {aSave, aSaveAs, aStl, aStep, aGcode, aDrawPdf, aClose}) m_docActions.push_back(a);
+    for (QAction* a : {aSave, aSaveAs, aStl, aStep, a3mf, aGcode, aDrawPdf, aClose}) m_docActions.push_back(a);
 
     m_undoAction = new QAction(makeIcon(Icon::Undo), QString::fromUtf8("Rückgängig"), this);
     m_undoAction->setShortcut(QKeySequence::Undo);
@@ -2441,7 +2457,7 @@ void MainWindow::displayModel()
         // Importierte Dreiecksnetze: keine Dreieckskanten zeichnen (sonst wird alles schwarz)
         int faceCount = 0;
         for (TopExp_Explorer ex(m_doc.body(), TopAbs_FACE); ex.More() && faceCount <= 2000; ex.Next()) ++faceCount;
-        m_bodyAis->Attributes()->SetFaceBoundaryDraw(m_visualStyle == 1 && faceCount <= 2000);
+        m_bodyAis->Attributes()->SetFaceBoundaryDraw(m_visualStyle == 1 && faceCount <= 2000 && !isTriangleMesh(m_doc.body()));
         m_bodyAis->Attributes()->SetFaceBoundaryAspect(
             new Prs3d_LineAspect(Quantity_NOC_GRAY15, Aspect_TOL_SOLID, 1.0));
         ctx->Display(m_bodyAis, m_visualStyle == 2 ? AIS_WireFrame : AIS_Shaded, 0, false);
@@ -5283,8 +5299,8 @@ void MainWindow::cmdOpen()
 {
     const QString path = QFileDialog::getOpenFileName(this, QString::fromUtf8("Öffnen"),
         QSettings().value("letzterOrdner").toString(),
-        QString::fromUtf8("Alle unterstützten (*.fwpart *.fwasm *.step *.stp *.stl);;FormWerk-Bauteil (*.fwpart);;"
-                          "FormWerk-Baugruppe (*.fwasm);;STEP (*.step *.stp);;STL (*.stl)"));
+        QString::fromUtf8("Alle unterstützten (*.fwpart *.fwasm *.step *.stp *.stl *.3mf);;FormWerk-Bauteil (*.fwpart);;"
+                          "FormWerk-Baugruppe (*.fwasm);;STEP (*.step *.stp);;STL (*.stl);;3MF (*.3mf)"));
     if (path.isEmpty()) return;
     if (!path.endsWith(".fwasm", Qt::CaseInsensitive) && !maybeSave()) return;
     openFile(path);
@@ -5339,13 +5355,139 @@ void MainWindow::cmdImport()
 {
     if (m_editFeature || m_pickingPlane) return;
     const QString path = QFileDialog::getOpenFileName(this, "Importieren", QSettings().value("letzterOrdner").toString(),
-        "3D-Modelle (*.step *.stp *.stl);;STEP (*.step *.stp);;STL (*.stl)");
+        "3D-Modelle (*.step *.stp *.stl *.3mf);;STEP (*.step *.stp);;STL (*.stl);;3MF (*.3mf)");
     if (path.isEmpty()) return;
     if (!m_docOpen) { openFile(path); return; }
+    if (QFileInfo(path).suffix().compare("3mf", Qt::CaseInsensitive) == 0) { open3mf(path, false); return; }
     const TopoDS_Shape s = readModelFile(path);
     if (s.IsNull()) return;
     m_doc.addFeature(std::make_shared<fw::ImportFeature>(m_doc.nextName("Import"), s, QFileInfo(path).fileName().toStdString()));
     rebuild(true);
+}
+
+bool MainWindow::open3mf(const QString& path, bool newDoc)
+{
+    QApplication::setOverrideCursor(Qt::WaitCursor);
+    statusBar()->showMessage(QString::fromUtf8("Lese %1 …").arg(QFileInfo(path).fileName()));
+    QApplication::processEvents();
+    fw::ThreeMFFile file;
+    QString error;
+    try {
+        file = fw::read3mf(QFile::encodeName(path).toStdString());
+    } catch (const std::exception& e) {
+        error = QString::fromUtf8(e.what());
+    } catch (...) {
+        error = QString::fromUtf8("Geometriefehler beim Einlesen");
+    }
+    QApplication::restoreOverrideCursor();
+    statusBar()->clearMessage();
+    if (!error.isEmpty()) {
+        QMessageBox::warning(this, "3MF importieren", QString::fromUtf8("%1 konnte nicht gelesen werden.\n%2").arg(QFileInfo(path).fileName(), error));
+        return false;
+    }
+    if (newDoc) {
+        endFeatureEdit(false);
+        if (m_editSketch) finishSketch(false);
+        exitPrintEnvironment();
+        m_doc.clear(QFileInfo(path).completeBaseName().toStdString());
+        m_filePath.clear();
+        m_slice = fw::SliceResult{};
+        resetHistory();
+        m_docOpen = true;
+        showModel();
+    }
+    const std::string source = QFileInfo(path).fileName().toStdString();
+    for (const auto& o : file.objects) {
+        // Objektname als Elementname (ohne Zeichen, die das Dateiformat trennen)
+        std::string base;
+        for (const char c : o.name)
+            if (c != ';' && c != '=' && c != ',' && c != '/' && c != '\n' && c != '\r') base += c;
+        while (!base.empty() && std::isdigit(static_cast<unsigned char>(base.back()))) base.pop_back();
+        while (!base.empty() && (base.back() == ' ' || base.back() == '.' || base.back() == '_' || base.back() == '-')) base.pop_back();
+        if (base.empty() || base.size() > 40) base = "Import";
+        auto f = std::make_shared<fw::ImportFeature>(m_doc.nextName(base), o.shape, source);
+        f->color = o.color;
+        m_doc.addFeature(f);
+    }
+    // Druckeinstellungen aus der Datei anbieten
+    fw::PrinterProfile fromFile = m_profile;
+    const auto applied = fw::applyProjectSettings(file.files, fromFile);
+    auto finish = [this, newDoc, n = file.objects.size(), applied] {
+        rebuild(true);
+        if (newDoc) m_modified = true;
+        updateTitle();
+        statusBar()->showMessage(QString::fromUtf8("3MF: %1 Objekt(e) importiert%2").arg(n)
+                                     .arg(n > 1 ? QString::fromUtf8(" – im 3D-Druck sind sie einzelne Druckteile") : QString()), 8000);
+    };
+    if (newDoc) QTimer::singleShot(0, this, finish);
+    else finish();
+    if (!applied.empty()) {
+        QStringList lines;
+        for (const auto& l : applied) lines << QString::fromUtf8(l.c_str());
+        QMessageBox box(QMessageBox::Question, "3MF importieren",
+                        QString::fromUtf8("Die Datei enthält Druckeinstellungen. In das aktuelle Druckprofil übernehmen?"),
+                        QMessageBox::Yes | QMessageBox::No, this);
+        box.setInformativeText(lines.join("\n"));
+        box.setDefaultButton(QMessageBox::Yes);
+        if (box.exec() == QMessageBox::Yes) {
+            m_profile = fromFile;
+            QSettings().setValue("druckprofil", QByteArray::fromStdString(fw::serializeProfile(m_profile)));
+            m_profileLabel->setText(QString::fromStdString(m_profile.name));
+            m_slice = fw::SliceResult{};
+        }
+    }
+    return true;
+}
+
+void MainWindow::cmdExport3mf()
+{
+    if (m_doc.body().IsNull()) return;
+    const QString start = QDir(QSettings().value("letzterOrdner").toString()).filePath(QString::fromStdString(m_doc.name()) + ".3mf");
+    QString path = QFileDialog::getSaveFileName(this, "3MF exportieren", start, "3MF-Dateien (*.3mf)");
+    if (path.isEmpty()) return;
+    if (!path.endsWith(".3mf", Qt::CaseInsensitive)) path += ".3mf";
+    QApplication::setOverrideCursor(Qt::WaitCursor);
+    fw::ThreeMFFile file;
+    file.title = m_doc.name();
+    static const char* palette[] = {"#739ed9", "#eba859", "#80c78c", "#d98599", "#b399e0", "#d9cc66"};
+    if (multiPart() && ensureSplit()) {
+        // Jedes Druckteil als eigenes Objekt, so wie es auf den Betten liegt (weitere Betten rechts daneben)
+        const auto& plates = ensurePlates();
+        for (size_t pi = 0; pi < plates.plates.size(); ++pi) {
+            const fw::BedPlate& plate = plates.plates[pi];
+            const fw::PrintPlacement pl = m_doc.placement(1000 + static_cast<int>(pi));
+            gp_Trsf shift;
+            shift.SetTranslation(fw::bedPlacement(fw::placeForPrint(plate.shape, pl), m_profile, pl.x, pl.y)
+                                 + gp_Vec((m_profile.bedX + 20) * static_cast<double>(pi), 0, 0));
+            const gp_Trsf rot = fw::placementRotation(pl, plate.shape);
+            for (size_t k = 0; k < plate.parts.size(); ++k) {
+                const int i = plate.parts[k];
+                const auto& part = m_split.parts[static_cast<size_t>(i)];
+                const TopoDS_Shape placed = fw::placeForPrint(part.shape, m_doc.placement(i));
+                file.objects.push_back({part.name, BRepBuilderAPI_Transform(placed, shift * rot * plate.moves[k], true).Shape(),
+                                        part.color.empty() ? std::string(palette[static_cast<size_t>(i) % 6]) : part.color, 0});
+            }
+        }
+        for (const int i : plates.tooBig) {
+            const auto& part = m_split.parts[static_cast<size_t>(i)];
+            file.objects.push_back({part.name, fw::placeForPrint(part.shape, m_doc.placement(i)), part.color, 0});
+        }
+    } else {
+        const fw::PrintPlacement pl = currentPlacement();
+        const TopoDS_Shape placed = fw::placeForPrint(m_doc.body(), pl);
+        gp_Trsf t;
+        t.SetTranslation(fw::bedPlacement(placed, m_profile, pl.x, pl.y));
+        file.objects.push_back({m_doc.name(), BRepBuilderAPI_Transform(placed, t, true).Shape(), m_profile.startColor, 0});
+    }
+    file.files[fw::projectSettingsFile()] = fw::serializeProfile(m_profile);
+    const bool ok = fw::write3mf(QFile::encodeName(path).toStdString(), file);
+    QApplication::restoreOverrideCursor();
+    if (!ok) {
+        QMessageBox::warning(this, "3MF exportieren", "Die Datei konnte nicht geschrieben werden.");
+        return;
+    }
+    QSettings().setValue("letzterOrdner", QFileInfo(path).absolutePath());
+    statusBar()->showMessage(QString::fromUtf8("3MF gespeichert: %1 (%2 Objekt(e), mit Druckprofil)").arg(QFileInfo(path).fileName()).arg(file.objects.size()), 8000);
 }
 
 void MainWindow::cmdExportStep()
@@ -5364,6 +5506,10 @@ bool MainWindow::openFile(const QString& path)
     if (ext == "fwasm") {
         openAssembly(path);
         return true;
+    }
+    if (ext == "3mf") {
+        if (!maybeSave()) return false;
+        return open3mf(path, true);
     }
     if (ext == "step" || ext == "stp" || ext == "stl") {
         // Fremdes Modell: neues Bauteil mit dem importierten Koerper
@@ -5619,6 +5765,7 @@ bool MainWindow::ensureSplit()
                 fw::SplitPart p;
                 p.name = f->name();
                 p.shape = im->shape();
+                p.color = im->color;
                 m_split.parts.push_back(p);
             }
             m_split.ok = true;
@@ -5807,11 +5954,21 @@ void MainWindow::showSplitView()
         Quantity_Color(0.45, 0.62, 0.85, Quantity_TOC_sRGB), Quantity_Color(0.92, 0.66, 0.35, Quantity_TOC_sRGB),
         Quantity_Color(0.50, 0.78, 0.55, Quantity_TOC_sRGB), Quantity_Color(0.85, 0.52, 0.60, Quantity_TOC_sRGB),
         Quantity_Color(0.70, 0.60, 0.88, Quantity_TOC_sRGB), Quantity_Color(0.85, 0.80, 0.40, Quantity_TOC_sRGB)};
+    // Eigene Farbe (z. B. aus einer 3MF), sonst Farbe aus der Palette
+    auto partColor = [this](size_t i) {
+        const std::string& c = m_split.parts[i].color;
+        if (c.size() == 7) {
+            const QColor q(QString::fromStdString(c));
+            if (q.isValid()) return Quantity_Color(q.redF(), q.greenF(), q.blueF(), Quantity_TOC_sRGB);
+        }
+        return colors[i % 6];
+    };
     auto showPart = [&](const TopoDS_Shape& shape, const Quantity_Color& color, double transparency) {
         Handle(AIS_Shape) a = new AIS_Shape(shape);
         a->SetColor(color);
         a->SetMaterial(Graphic3d_NameOfMaterial_Plastified);
-        a->Attributes()->SetFaceBoundaryDraw(true);
+        // Netze (STL/3MF) bestehen aus Dreiecksflaechen: deren Kanten nicht zeichnen
+        a->Attributes()->SetFaceBoundaryDraw(!isTriangleMesh(shape));
         a->Attributes()->SetFaceBoundaryAspect(new Prs3d_LineAspect(Quantity_NOC_GRAY20, Aspect_TOL_SOLID, 1.0));
         if (transparency > 0) a->SetTransparency(transparency);
         ctx->Display(a, AIS_Shaded, -1, false);
@@ -5833,7 +5990,7 @@ void MainWindow::showSplitView()
             const auto& part = m_split.parts[static_cast<size_t>(i)];
             const TopoDS_Shape placed = fw::placeForPrint(part.shape, m_doc.placement(i));
             showPart(BRepBuilderAPI_Transform(placed, shift * rot * plate.moves[k], true).Shape(),
-                     part.pins ? Quantity_Color(0.55, 0.55, 0.58, Quantity_TOC_sRGB) : colors[static_cast<size_t>(i) % 6], 0);
+                     part.pins ? Quantity_Color(0.55, 0.55, 0.58, Quantity_TOC_sRGB) : partColor(static_cast<size_t>(i)), 0);
         }
         std::vector<fw::PrintModifier> none;
         displayModifiers(gp_Vec(), &none);
@@ -5850,7 +6007,7 @@ void MainWindow::showSplitView()
         gp_Trsf t;
         t.SetTranslation(part.explode * gap);
         showPart(BRepBuilderAPI_Transform(part.shape, t, true).Shape(),
-                 part.pins ? Quantity_Color(0.55, 0.55, 0.58, Quantity_TOC_sRGB) : colors[i % 6],
+                 part.pins ? Quantity_Color(0.55, 0.55, 0.58, Quantity_TOC_sRGB) : partColor(i),
                  static_cast<int>(i) != m_activePart ? 0.55 : 0.0);
     }
     m_view->redraw();

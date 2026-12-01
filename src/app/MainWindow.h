@@ -120,6 +120,8 @@ private:
     std::vector<fw::FeaturePtr> workFeaturesBefore(const fw::FeaturePtr& f, fw::FeatureType t) const;
     void cmdImport();
     void cmdExportStep();
+    void cmdExport3mf();
+    bool open3mf(const QString& path, bool newDoc);
     TopoDS_Shape readModelFile(const QString& path);
     std::vector<gp_Pnt>* pickPoints() const;
     std::vector<gp_Pnt>* regionPicks() const;

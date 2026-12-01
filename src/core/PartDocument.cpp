@@ -286,6 +286,7 @@ void writeModifyFeature(std::ostream& o, const FeaturePtr& f, bool embedImports)
           << ";faces=" << pointList(sh->faces);
     } else if (auto im = std::dynamic_pointer_cast<ImportFeature>(f)) {
         o << "import = " << safeName(f->name()) << ";source=" << esc(im->source()) << ";id=" << im->id();
+        if (im->color.size() == 7) o << ";color=" << im->color.substr(1);
         if (embedImports) o << ";data=" << shapeToString(im->shape());
     } else if (auto th = std::dynamic_pointer_cast<ThreadFeature>(f)) {
         o << "thread = " << safeName(f->name()) << ";faces=" << pointList(th->faces)
@@ -753,7 +754,9 @@ bool PartDocument::fromText(const std::string& text, std::string* error)
                     const std::string id = a.count("id") ? a.at("id") : std::string();
                     TopoDS_Shape shape = a.count("data") ? shapeFromString(a.at("data")) : ImportFeature::cached(id);
                     if (shape.IsNull()) throw std::invalid_argument("Importierter Koerper fehlt oder ist beschaedigt");
-                    f = std::make_shared<ImportFeature>(parts.at(0), shape, a.count("source") ? unesc(a.at("source")) : "", id);
+                    auto im = std::make_shared<ImportFeature>(parts.at(0), shape, a.count("source") ? unesc(a.at("source")) : "", id);
+                    if (a.count("color") && a.at("color").size() == 6) im->color = "#" + a.at("color");
+                    f = im;
                 } else if (key == "rib") {
                     auto it = sketchesByName.find(need(a, "sketch"));
                     if (it == sketchesByName.end()) throw std::invalid_argument("Unbekannte Skizze: " + need(a, "sketch"));

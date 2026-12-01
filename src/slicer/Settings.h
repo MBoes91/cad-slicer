@@ -2,6 +2,7 @@
 
 #include "slicer/PrinterProfile.h"
 
+#include <map>
 #include <string>
 #include <vector>
 
@@ -34,5 +35,11 @@ std::vector<std::string> settingGroups();
 // Profil als Textdatei (key = value, je Zeile).
 std::string serializeProfile(const PrinterProfile& p);
 bool deserializeProfile(const std::string& text, PrinterProfile& p, std::string* error = nullptr);
+
+// Druckeinstellungen aus den Zusatzdateien einer 3MF (FormWerk, PrusaSlicer, OrcaSlicer/Bambu Studio)
+// in das Profil uebernehmen. Gibt die uebernommenen Werte als lesbare Zeilen zurueck (leer = nichts gefunden).
+std::vector<std::string> applyProjectSettings(const std::map<std::string, std::string>& files, PrinterProfile& p);
+// Profil als Zusatzdatei fuer eine 3MF
+const char* projectSettingsFile();
 
 } // namespace fw

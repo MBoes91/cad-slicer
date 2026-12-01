@@ -22,6 +22,8 @@ public:
     // Zwischengespeicherte Geometrie zu einer Kennung (Null, wenn unbekannt)
     static TopoDS_Shape cached(const std::string& id);
 
+    std::string color; // Farbe aus der Quelldatei (z. B. 3MF), "#rrggbb" oder leer
+
 private:
     TopoDS_Shape m_shape;
     std::string m_source; // Dateiname, nur zur Anzeige

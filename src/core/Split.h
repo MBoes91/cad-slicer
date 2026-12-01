@@ -39,6 +39,7 @@ struct SplitPart {
     TopoDS_Shape shape;
     gp_Vec explode;       // Richtung fuer die Explosionsansicht (Vielfache des Abstands)
     bool pins = false;    // Druckteil mit den Passstiften
+    std::string color;    // eigene Farbe (z. B. aus einer 3MF), "#rrggbb" oder leer
 };
 
 struct SplitResult {

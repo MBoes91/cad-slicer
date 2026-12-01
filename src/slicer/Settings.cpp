@@ -1,5 +1,6 @@
 #include "slicer/Settings.h"
 
+#include <cctype>
 #include <cmath>
 #include <iomanip>
 #include <locale>
@@ -432,6 +433,189 @@ bool deserializeProfile(const std::string& text, PrinterProfile& p, std::string*
         }
     }
     return true;
+}
+
+const char* projectSettingsFile() { return "Metadata/formwerk_profile.txt"; }
+
+namespace {
+
+// Wert aus einer PrusaSlicer-Konfiguration ("; key = value") bzw. einem Orca/Bambu-JSON ("key": "value" oder ["value"])
+std::map<std::string, std::string> parseForeignConfig(const std::string& text)
+{
+    std::map<std::string, std::string> out;
+    const bool json = text.find('{') != std::string::npos && text.find("\":") != std::string::npos;
+    if (!json) {
+        std::istringstream in(text);
+        std::string line;
+        while (std::getline(in, line)) {
+            size_t p = 0;
+            while (p < line.size() && (line[p] == ';' || line[p] == ' ' || line[p] == '\t')) ++p;
+            const size_t eq = line.find(" = ", p);
+            if (eq == std::string::npos) continue;
+            std::string v = line.substr(eq + 3);
+            while (!v.empty() && (v.back() == '\r' || v.back() == ' ')) v.pop_back();
+            out[line.substr(p, eq - p)] = v;
+        }
+        return out;
+    }
+    size_t i = 0;
+    while ((i = text.find('"', i)) != std::string::npos) {
+        const size_t ke = text.find('"', i + 1);
+        if (ke == std::string::npos) break;
+        const std::string key = text.substr(i + 1, ke - i - 1);
+        size_t p = ke + 1;
+        while (p < text.size() && std::isspace(static_cast<unsigned char>(text[p]))) ++p;
+        if (p >= text.size() || text[p] != ':') { i = ke + 1; continue; }
+        ++p;
+        while (p < text.size() && std::isspace(static_cast<unsigned char>(text[p]))) ++p;
+        if (p < text.size() && text[p] == '[') {
+            ++p;
+            while (p < text.size() && std::isspace(static_cast<unsigned char>(text[p]))) ++p;
+        }
+        if (p < text.size() && text[p] == '"') {
+            const size_t ve = text.find('"', p + 1);
+            if (ve == std::string::npos) break;
+            out.emplace(key, text.substr(p + 1, ve - p - 1));
+            i = ve + 1;
+        } else {
+            size_t ve = p;
+            while (ve < text.size() && text[ve] != ',' && text[ve] != '}' && text[ve] != ']' && text[ve] != '\n') ++ve;
+            std::string v = text.substr(p, ve - p);
+            while (!v.empty() && std::isspace(static_cast<unsigned char>(v.back()))) v.pop_back();
+            out.emplace(key, v);
+            i = ve;
+        }
+    }
+    return out;
+}
+
+bool foreignNumber(std::string v, double& out, bool* percent = nullptr)
+{
+    const size_t comma = v.find(',');
+    if (comma != std::string::npos) v = v.substr(0, comma); // mehrere Extruder: den ersten nehmen
+    while (!v.empty() && std::isspace(static_cast<unsigned char>(v.front()))) v.erase(0, 1);
+    if (percent) *percent = !v.empty() && v.back() == '%';
+    if (!v.empty() && v.back() == '%') v.pop_back();
+    std::istringstream in(v);
+    in.imbue(std::locale::classic());
+    double d = 0;
+    if (!(in >> d)) return false;
+    out = d;
+    return true;
+}
+
+std::string shortNumber(double v)
+{
+    std::ostringstream o;
+    o.imbue(std::locale::classic());
+    o << std::setprecision(4) << v;
+    std::string s = o.str();
+    for (char& c : s) if (c == '.') c = ',';
+    return s;
+}
+
+} // namespace
+
+std::vector<std::string> applyProjectSettings(const std::map<std::string, std::string>& files, PrinterProfile& p)
+{
+    std::vector<std::string> done;
+    if (auto it = files.find(projectSettingsFile()); it != files.end()) {
+        PrinterProfile q = p;
+        if (deserializeProfile(it->second, q)) {
+            p = q;
+            done.push_back("FormWerk-Druckprofil \"" + p.name + "\" (alle Einstellungen)");
+            return done;
+        }
+    }
+    std::map<std::string, std::string> cfg;
+    std::string from;
+    for (const char* name : {"Metadata/Slic3r_PE.config", "Metadata/project_settings.config"}) {
+        auto it = files.find(name);
+        if (it == files.end()) continue;
+        cfg = parseForeignConfig(it->second);
+        from = std::string(name).find("Slic3r") != std::string::npos ? "PrusaSlicer" : "OrcaSlicer/Bambu Studio";
+        break;
+    }
+    if (cfg.empty()) return done;
+    auto get = [&](std::initializer_list<const char*> keys, double& v, bool* pct = nullptr) {
+        for (const char* k : keys) {
+            auto it = cfg.find(k);
+            if (it != cfg.end() && foreignNumber(it->second, v, pct)) return true;
+        }
+        return false;
+    };
+    double v = 0;
+    auto setD = [&](std::initializer_list<const char*> keys, double& field, const char* label, const char* unit, double lo, double hi) {
+        if (get(keys, v) && v >= lo && v <= hi) {
+            field = v;
+            done.push_back(std::string(label) + ": " + shortNumber(v) + unit);
+        }
+    };
+    auto setI = [&](std::initializer_list<const char*> keys, int& field, const char* label, const char* unit, double lo, double hi) {
+        if (get(keys, v) && v >= lo && v <= hi) {
+            field = static_cast<int>(std::lround(v));
+            done.push_back(std::string(label) + ": " + std::to_string(field) + unit);
+        }
+    };
+    setD({"layer_height"}, p.layerHeight, "Schichthöhe", " mm", 0.04, 1.0);
+    {
+        bool pct = false;
+        if (get({"first_layer_height", "initial_layer_print_height"}, v, &pct)) {
+            const double h = pct ? p.layerHeight * v / 100.0 : v;
+            if (h >= 0.04 && h <= 1.0) {
+                p.firstLayerHeight = h;
+                done.push_back("Erste Schicht: " + shortNumber(h) + " mm");
+            }
+        }
+    }
+    setI({"temperature", "nozzle_temperature"}, p.nozzleTemp, "Düse", " °C", 150, 320);
+    setI({"first_layer_temperature", "nozzle_temperature_initial_layer"}, p.nozzleTempFirstLayer, "Düse erste Schicht", " °C", 150, 320);
+    setI({"bed_temperature", "hot_plate_temp"}, p.bedTemp, "Bett", " °C", 0, 130);
+    setI({"first_layer_bed_temperature", "hot_plate_temp_initial_layer"}, p.bedTempFirstLayer, "Bett erste Schicht", " °C", 0, 130);
+    setI({"perimeters", "wall_loops"}, p.perimeters, "Wände", "", 1, 20);
+    setI({"top_solid_layers", "top_shell_layers"}, p.topLayers, "Deckschichten oben", "", 0, 50);
+    setI({"bottom_solid_layers", "bottom_shell_layers"}, p.bottomLayers, "Deckschichten unten", "", 0, 50);
+    {
+        bool pct = false;
+        if (get({"fill_density", "sparse_infill_density"}, v, &pct)) {
+            const double d = pct || v > 1.0 ? v / 100.0 : v;
+            if (d >= 0 && d <= 1) {
+                p.infillDensity = d;
+                done.push_back("Füllung: " + shortNumber(d * 100) + " %");
+            }
+        }
+    }
+    for (const char* k : {"fill_pattern", "sparse_infill_pattern"}) {
+        auto it = cfg.find(k);
+        if (it == cfg.end()) continue;
+        const std::string& s = it->second;
+        int pat = -1;
+        if (s == "gyroid") pat = static_cast<int>(InfillPattern::Gyroid);
+        else if (s == "grid") pat = static_cast<int>(InfillPattern::Grid);
+        else if (s == "honeycomb" || s == "3dhoneycomb") pat = static_cast<int>(InfillPattern::Honeycomb);
+        else if (s == "cubic" || s == "adaptivecubic" || s == "supportcubic") pat = static_cast<int>(InfillPattern::Cubic);
+        else if (s == "rectilinear" || s == "line" || s == "zig-zag" || s == "alignedrectilinear") pat = static_cast<int>(InfillPattern::Lines);
+        if (pat >= 0) {
+            p.infillPattern = pat;
+            done.push_back("Füllmuster: " + s);
+        }
+        break;
+    }
+    if (get({"support_material", "enable_support"}, v)) {
+        double plate = 0;
+        const bool only = get({"support_material_buildplate_only", "support_on_build_plate_only"}, plate) && plate > 0.5;
+        p.supportMode = static_cast<int>(v > 0.5 ? (only ? SupportMode::BuildPlateOnly : SupportMode::Everywhere) : SupportMode::None);
+        done.push_back(v > 0.5 ? (only ? "Stützen: nur vom Bett" : "Stützen: überall") : "Stützen: aus");
+    }
+    setD({"brim_width"}, p.brimWidth, "Brim", " mm", 0, 30);
+    setD({"retract_length", "retraction_length"}, p.retractLength, "Rückzug", " mm", 0, 10);
+    setD({"retract_speed", "retraction_speed"}, p.retractSpeed, "Rückzugsgeschwindigkeit", " mm/s", 5, 100);
+    setI({"max_fan_speed", "fan_max_speed"}, p.fanPercent, "Lüfter", " %", 0, 100);
+    setD({"filament_diameter"}, p.filamentDiameter, "Filamentdurchmesser", " mm", 1.5, 3.0);
+    setD({"filament_density"}, p.filamentDensity, "Dichte", " g/cm³", 0.5, 3.0);
+    setD({"filament_cost"}, p.filamentCostPerKg, "Filamentpreis", " €/kg", 0, 1000);
+    if (!done.empty()) done.insert(done.begin(), "Aus " + from + ":");
+    return done;
 }
 
 } // namespace fw

@@ -1,5 +1,6 @@
 #include "core/ImportFeature.h"
 #include "core/Features.h"
+#include "core/ThreeMF.h"
 
 #include <BRepBuilderAPI_MakeSolid.hxx>
 #include <BRepBuilderAPI_Sewing.hxx>
@@ -25,6 +26,7 @@
 #include <TopExp_Explorer.hxx>
 #include <TopoDS.hxx>
 #include <TopoDS_Shell.hxx>
+#include <TopoDS_Compound.hxx>
 #include <TopoDS_Solid.hxx>
 
 #include <algorithm>
@@ -75,54 +77,26 @@ std::string lower(std::string s)
 
 TopoDS_Shape readStl(const std::string& path)
 {
-    // Netz lesen und daraus direkt eine Huelle mit gemeinsamen Kanten bauen
-    // (deutlich schneller als nachtraegliches Vernaehen)
     Handle(Poly_Triangulation) tri = RWStl::ReadFile(path.c_str());
     if (tri.IsNull() || tri->NbTriangles() == 0) throw std::runtime_error("STL-Datei konnte nicht gelesen werden");
-    const int nn = tri->NbNodes();
-    std::vector<TopoDS_Vertex> verts(static_cast<size_t>(nn) + 1);
-    BRep_Builder bb;
-    for (int i = 1; i <= nn; ++i) bb.MakeVertex(verts[static_cast<size_t>(i)], tri->Node(i), 1e-6);
-    std::map<std::pair<int, int>, TopoDS_Edge> edges;
-    auto edge = [&](int a, int b) -> TopoDS_Edge {
-        const auto key = std::minmax(a, b);
-        auto it = edges.find(key);
-        if (it == edges.end()) {
-            const TopoDS_Edge e = BRepBuilderAPI_MakeEdge(verts[static_cast<size_t>(key.first)], verts[static_cast<size_t>(key.second)]);
-            it = edges.emplace(key, e).first;
-        }
-        return a == key.first ? it->second : TopoDS::Edge(it->second.Reversed());
-    };
-    TopoDS_Shell shell;
-    bb.MakeShell(shell);
-    int faces = 0;
+    std::vector<double> xyz;
+    xyz.reserve(static_cast<size_t>(tri->NbNodes()) * 3);
+    for (int i = 1; i <= tri->NbNodes(); ++i) {
+        const gp_Pnt p = tri->Node(i);
+        xyz.insert(xyz.end(), {p.X(), p.Y(), p.Z()});
+    }
+    std::vector<int> idx;
+    idx.reserve(static_cast<size_t>(tri->NbTriangles()) * 3);
     for (int t = 1; t <= tri->NbTriangles(); ++t) {
         int n1, n2, n3;
         tri->Triangle(t).Get(n1, n2, n3);
-        const gp_Pnt p1 = tri->Node(n1), p2 = tri->Node(n2), p3 = tri->Node(n3);
-        const gp_Vec nrm = gp_Vec(p1, p2).Crossed(gp_Vec(p1, p3));
-        if (n1 == n2 || n2 == n3 || n1 == n3 || nrm.Magnitude() < 1e-12) continue; // entartetes Dreieck
-        TopoDS_Wire w;
-        bb.MakeWire(w);
-        bb.Add(w, edge(n1, n2));
-        bb.Add(w, edge(n2, n3));
-        bb.Add(w, edge(n3, n1));
-        w.Closed(true);
-        BRepBuilderAPI_MakeFace mf(gp_Pln(p1, gp_Dir(nrm)), w, true);
-        if (!mf.IsDone()) continue;
-        bb.Add(shell, mf.Face());
-        ++faces;
+        idx.insert(idx.end(), {n1 - 1, n2 - 1, n3 - 1});
     }
-    if (faces == 0) throw std::runtime_error("STL-Datei enthaelt keine Dreiecke");
-    shell.Closed(BRep_Tool::IsClosed(shell));
-    TopoDS_Solid solid;
-    bb.MakeSolid(solid);
-    bb.Add(solid, shell);
-    // Innen/aussen richtig ausrichten: bei negativem Volumen zeigen die Normalen nach innen
-    GProp_GProps props;
-    BRepGProp::VolumeProperties(solid, props);
-    if (props.Mass() < 0) solid.Reverse();
-    return solid;
+    try {
+        return meshToSolid(xyz, idx);
+    } catch (const std::runtime_error&) {
+        throw std::runtime_error("STL-Datei enthaelt keine Dreiecke");
+    }
 }
 
 TopoDS_Shape readStep(const std::string& path)
@@ -186,7 +160,17 @@ TopoDS_Shape importShape(const std::string& path)
     auto ends = [&](const char* ext) { const std::string e(ext); return p.size() >= e.size() && p.compare(p.size() - e.size(), e.size(), e) == 0; };
     if (ends(".stl")) return readStl(path);
     if (ends(".step") || ends(".stp")) return readStep(path);
-    throw std::runtime_error("Unbekanntes Dateiformat (STEP oder STL erwartet)");
+    if (ends(".3mf")) {
+        // Alle Objekte als ein Koerper (fuer Aufrufer, die nur eine Form brauchen)
+        const ThreeMFFile f = read3mf(path);
+        if (f.objects.size() == 1) return f.objects.front().shape;
+        BRep_Builder bb;
+        TopoDS_Compound comp;
+        bb.MakeCompound(comp);
+        for (const auto& o : f.objects) bb.Add(comp, o.shape);
+        return comp;
+    }
+    throw std::runtime_error("Unbekanntes Dateiformat (STEP, STL oder 3MF erwartet)");
 }
 
 bool exportStep(const TopoDS_Shape& shape, const std::string& path)

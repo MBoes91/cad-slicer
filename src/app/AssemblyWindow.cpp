@@ -700,7 +700,7 @@ void AssemblyWindow::endMate(bool accept)
 void AssemblyWindow::cmdPlace()
 {
     const QStringList files = QFileDialog::getOpenFileNames(this, "Bauteil platzieren", QSettings().value("letzterOrdner").toString(),
-        QString::fromUtf8("Bauteile (*.fwpart *.step *.stp *.stl);;FormWerk-Bauteil (*.fwpart);;STEP (*.step *.stp);;STL (*.stl)"));
+        QString::fromUtf8("Bauteile (*.fwpart *.step *.stp *.stl *.3mf);;FormWerk-Bauteil (*.fwpart);;STEP (*.step *.stp);;STL (*.stl);;3MF (*.3mf)"));
     if (files.isEmpty()) return;
     QSettings().setValue("letzterOrdner", QFileInfo(files.first()).absolutePath());
     std::vector<fw::Component> comps;
