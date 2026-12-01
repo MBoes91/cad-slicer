@@ -760,7 +760,7 @@ static void testSheetMetal()
     fb.Get(x0, y0, z0, x1, y1, z1);
     std::printf("Abwicklung: Laenge %.3f (erwartet %.3f)\n", x1 - x0, 50 + ba + 10);
     CHECK(std::abs((x1 - x0) - (50 + ba + 10)) < 0.05 && std::abs(z1 - z0 - 2) < 0.05);
-    CHECK(fw::writeFlatDxf(flat, "/tmp/fw_flat.dxf"));
+    CHECK(fw::writeFlatDxf(flat, (std::filesystem::temp_directory_path() / "fw_flat.dxf").string()));
     // Gespeichert und geladen
     fw::PartDocument d2;
     CHECK(d2.fromText(doc.toText()) && d2.recompute());
