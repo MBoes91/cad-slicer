@@ -3,6 +3,7 @@
 
 #include "app/Dialogs.h"
 #include "app/OcctView.h"
+#include "core/Thumbnail.h"
 #include "app/PropertyPanel.h"
 #include "app/MarkingMenu.h"
 #include "app/SketchCanvas.h"
@@ -460,7 +461,8 @@ QWidget* MainWindow::buildHomePage()
     recentLabel->setObjectName("Abschnitt");
     right->addWidget(recentLabel);
     m_recentList = new QListWidget;
-    m_recentList->setIconSize(QSize(32, 32));
+    m_recentList->setIconSize(QSize(72, 72));
+    m_recentList->setSpacing(2);
     connect(m_recentList, &QListWidget::itemActivated, this, [this](QListWidgetItem* it) {
         const QString path = it->data(Qt::UserRole).toString();
         if (path.endsWith(".fwasm", Qt::CaseInsensitive) || maybeSave()) openFile(path);
@@ -473,13 +475,37 @@ QWidget* MainWindow::buildHomePage()
     return page;
 }
 
+QIcon MainWindow::fileThumbnail(const QString& path)
+{
+    // Vorschauzeile aus dem Dateianfang lesen; nach Pfad und Aenderungszeit zwischenspeichern
+    static std::map<QString, std::pair<QDateTime, QIcon>> cache;
+    const QFileInfo fi(path);
+    if (!fi.exists()) return {};
+    auto c = cache.find(path);
+    if (c != cache.end() && c->second.first == fi.lastModified()) return c->second.second;
+    QFile f(path);
+    QIcon icon;
+    if (f.open(QIODevice::ReadOnly)) {
+        std::string head;
+        for (int i = 0; i < 4 && !f.atEnd(); ++i) head += f.readLine().toStdString();
+        const std::vector<unsigned char> png = fw::thumbnailOf(head);
+        QImage img;
+        if (!png.empty() && img.loadFromData(png.data(), static_cast<int>(png.size()), "PNG"))
+            icon = QIcon(QPixmap::fromImage(img));
+    }
+    cache[path] = {fi.lastModified(), icon};
+    return icon;
+}
+
 void MainWindow::refreshHomePage()
 {
     m_recentList->clear();
     const QStringList list = QSettings().value("zuletztGeoeffnet").toStringList();
     for (const QString& path : list) {
         QFileInfo fi(path);
-        auto* it = new QListWidgetItem(makeIcon(fi.suffix().toLower() == "fwasm" ? Icon::Assembly : Icon::Extrude),
+        QIcon icon = fileThumbnail(path);
+        if (icon.isNull()) icon = makeIcon(fi.suffix().toLower() == "fwasm" ? Icon::Assembly : Icon::Extrude);
+        auto* it = new QListWidgetItem(icon,
             QString("%1\n%2  ·  %3").arg(fi.completeBaseName(), fi.absolutePath(),
                 fi.exists() ? fi.lastModified().toString("dd.MM.yyyy HH:mm") : QString::fromUtf8("nicht gefunden")));
         it->setData(Qt::UserRole, path);
@@ -6940,7 +6966,11 @@ bool MainWindow::writeFile(const QString& path)
         QMessageBox::warning(this, "Speichern", "Die Datei konnte nicht geschrieben werden.");
         return false;
     }
-    f.write(QByteArray::fromStdString(m_doc.toText(true)));
+    // Vorschaubild fuer Startseite und Explorer (in der Druckumgebung zeigt die Ansicht das Druckbett)
+    QByteArray png;
+    if (!m_inPrintEnv && m_view->isVisible()) png = m_view->thumbnailPng();
+    const std::vector<unsigned char> bytes(png.begin(), png.end());
+    f.write(QByteArray::fromStdString(fw::withThumbnail(m_doc.toText(true), bytes)));
     m_modified = false;
     clearAutoSave();
     updateTitle();

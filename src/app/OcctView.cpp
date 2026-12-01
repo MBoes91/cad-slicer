@@ -22,7 +22,11 @@
 #include <Xw_Window.hxx>
 #endif
 
+#include <Image_AlienPixMap.hxx>
+#include <V3d_ImageDumpOptions.hxx>
 #include <QApplication>
+#include <QBuffer>
+#include <QImage>
 #include <QKeyEvent>
 #include <QMouseEvent>
 #include <QTimer>
@@ -323,6 +327,46 @@ Handle(Graphic3d_Camera) OcctView::snapshot() const
     Handle(Graphic3d_Camera) c = new Graphic3d_Camera();
     c->Copy(m_view->Camera());
     return c;
+}
+
+QByteArray OcctView::thumbnailPng(int px)
+{
+    if (m_view.IsNull() || m_ctx.IsNull()) return {};
+    const Handle(Graphic3d_Camera) saved = snapshot();
+    const bool cube = !m_cube.IsNull() && m_ctx->IsDisplayed(m_cube);
+    if (cube) m_ctx->Erase(m_cube, false);
+    m_view->TriedronErase();
+
+    m_view->SetProj(V3d_TypeOfOrientation_Zup_AxoRight);
+    m_view->Camera()->SetProjectionType(Graphic3d_Camera::Projection_Orthographic);
+    m_view->Camera()->SetAspect(1.0); // Einpassen fuer das quadratische Bild, nicht fuer das Fenster
+    Bnd_Box box = sceneBounds();
+    if (!box.IsVoid()) m_view->FitAll(box, 0.06, false);
+
+    Image_AlienPixMap pm;
+    V3d_ImageDumpOptions opt;
+    opt.Width = px;
+    opt.Height = px;
+    opt.BufferType = Graphic3d_BT_RGB;
+    const bool ok = m_view->ToPixMap(pm, opt);
+
+    m_view->Camera()->Copy(saved);
+    m_view->TriedronDisplay(Aspect_TOTP_LEFT_LOWER, Quantity_NOC_GRAY20, 0.08, V3d_ZBUFFER);
+    if (cube) m_ctx->Display(m_cube, false);
+    m_view->MustBeResized(); // Seitenverhaeltnis wieder vom Fenster
+    redraw();
+    if (!ok || pm.IsEmpty()) return {};
+
+    const bool bgr = pm.Format() == Image_Format_BGR;
+    if (!bgr && pm.Format() != Image_Format_RGB) return {};
+    QImage img(static_cast<int>(pm.Width()), static_cast<int>(pm.Height()), bgr ? QImage::Format_BGR888 : QImage::Format_RGB888);
+    for (int y = 0; y < img.height(); ++y) // Row() beruecksichtigt die Zeilenreihenfolge bereits
+        memcpy(img.scanLine(y), pm.Row(static_cast<Standard_Size>(y)), static_cast<size_t>(img.width()) * 3);
+    QByteArray png;
+    QBuffer buf(&png);
+    buf.open(QIODevice::WriteOnly);
+    img.save(&buf, "PNG");
+    return png;
 }
 
 void OcctView::remember(const Handle(Graphic3d_Camera)& cam)

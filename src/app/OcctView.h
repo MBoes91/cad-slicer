@@ -9,6 +9,7 @@
 #include <Bnd_Box.hxx>
 
 #include <QElapsedTimer>
+#include <QByteArray>
 #include <QWidget>
 
 #include <functional>
@@ -55,6 +56,8 @@ public:
     bool sectionActive() const { return !m_section.IsNull() && m_section->IsOn(); }
     // Umgebungsbox aller angezeigten Objekte (ohne ViewCube)
     Bnd_Box sceneBounds() const;
+    // Isometrisches Vorschaubild (quadratisch, ohne ViewCube) als PNG; leer, wenn die Ansicht fehlt
+    QByteArray thumbnailPng(int px = 256);
 
     // Ziehgriffe (z. B. Pfeil der Extrusion): begin entscheidet, ob das gepickte
     // Objekt ein Griff ist; move bekommt Start- und aktuelle Position in Pixeln.

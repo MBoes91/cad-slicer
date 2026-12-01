@@ -7,6 +7,7 @@
 #include "core/StandardParts.h"
 #include "core/ImportFeature.h"
 #include "core/ModifyFeatures.h"
+#include "core/Thumbnail.h"
 
 #include <AIS_InteractiveContext.hxx>
 #include <BRepAlgoAPI_Common.hxx>
@@ -1302,8 +1303,10 @@ bool AssemblyWindow::save(bool askPath)
             c.file = toStd(QDir(oldBase).absoluteFilePath(fromStd(c.file)));
     m_path = QFileInfo(path).absoluteFilePath();
     if (m_asm.name == "Baugruppe1" || askPath) m_asm.name = toStd(QFileInfo(path).completeBaseName());
+    const QByteArray png = m_view && m_view->isVisible() ? m_view->thumbnailPng() : QByteArray();
+    const std::vector<unsigned char> thumb(png.begin(), png.end());
     QFile f(m_path);
-    if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate) || f.write(QByteArray::fromStdString(m_asm.toText(toStd(baseDir())))) < 0) {
+    if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate) || f.write(QByteArray::fromStdString(fw::withThumbnail(m_asm.toText(toStd(baseDir())), thumb))) < 0) {
         QMessageBox::warning(this, "Baugruppe speichern", "Die Datei konnte nicht geschrieben werden.");
         return false;
     }

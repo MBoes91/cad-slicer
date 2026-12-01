@@ -58,5 +58,12 @@ Root: HKA; Subkey: "Software\Classes\FormWerk.Baugruppe"; ValueType: string; Val
 Root: HKA; Subkey: "Software\Classes\FormWerk.Baugruppe\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\formwerk.exe,0"; Tasks: assoc
 Root: HKA; Subkey: "Software\Classes\FormWerk.Baugruppe\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\formwerk.exe"" ""%1"""; Tasks: assoc
 
+; Miniaturansicht im Explorer (formwerk_thumbs.dll liest das in der Datei gespeicherte Vorschaubild)
+Root: HKA; Subkey: "Software\Classes\CLSID\{{842BA5C2-75F8-4DF2-A9DB-0532F7CA0A35}"; ValueType: string; ValueName: ""; ValueData: "FormWerk-Vorschaubild"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\CLSID\{{842BA5C2-75F8-4DF2-A9DB-0532F7CA0A35}\InprocServer32"; ValueType: string; ValueName: ""; ValueData: "{app}\formwerk_thumbs.dll"
+Root: HKA; Subkey: "Software\Classes\CLSID\{{842BA5C2-75F8-4DF2-A9DB-0532F7CA0A35}\InprocServer32"; ValueType: string; ValueName: "ThreadingModel"; ValueData: "Apartment"
+Root: HKA; Subkey: "Software\Classes\.fwpart\ShellEx\{{e357fccd-a995-4576-b01f-234630154e96}"; ValueType: string; ValueName: ""; ValueData: "{{842BA5C2-75F8-4DF2-A9DB-0532F7CA0A35}"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\.fwasm\ShellEx\{{e357fccd-a995-4576-b01f-234630154e96}"; ValueType: string; ValueName: ""; ValueData: "{{842BA5C2-75F8-4DF2-A9DB-0532F7CA0A35}"; Flags: uninsdeletekey
+
 [Run]
 Filename: "{app}\formwerk.exe"; Description: "FormWerk jetzt starten"; Flags: nowait postinstall skipifsilent

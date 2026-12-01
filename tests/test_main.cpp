@@ -38,6 +38,7 @@
 #include "core/Recovery.h"
 #include "core/Gears.h"
 #include "core/BoltConnection.h"
+#include "core/Thumbnail.h"
 #include "slicer/PrintJobs.h"
 #include <BRepMesh_IncrementalMesh.hxx>
 #include <BRepAlgoAPI_Common.hxx>
@@ -3039,6 +3040,40 @@ static void testSketchTools()
     }
 }
 
+static void testThumbnail()
+{
+    using namespace fw;
+    for (size_t n = 0; n < 7; ++n) {
+        std::vector<unsigned char> d;
+        for (size_t i = 0; i < n; ++i) d.push_back(static_cast<unsigned char>(i * 97 + 3));
+        CHECK(base64Decode(base64Encode(d)) == d);
+    }
+    CHECK(base64Encode({'M', 'a', 'n'}) == "TWFu");
+    // Vorschau einsetzen, ersetzen, entfernen; Bauteil bleibt lesbar
+    PartDocument doc;
+    auto sk = std::make_shared<Sketch>("Skizze1", SketchPlane::XY);
+    sk->addRectangle(0, 0, 20, 10);
+    doc.addFeature(sk);
+    doc.addFeature(std::make_shared<ExtrudeFeature>("Extrusion1", sk, 5.0));
+    const std::string text = doc.toText();
+    const std::vector<unsigned char> png1 = {0x89, 'P', 'N', 'G', 1, 2, 3}, png2 = {9, 8, 7, 6, 5};
+    std::string t1 = withThumbnail(text, png1);
+    CHECK(thumbnailOf(t1) == png1);
+    CHECK(t1.rfind("# FormWerk-Bauteil\n# vorschau = ", 0) == 0);
+    std::string t2 = withThumbnail(t1, png2);
+    CHECK(thumbnailOf(t2) == png2);
+    CHECK(t2.size() < t1.size() + 8);
+    CHECK(withThumbnail(t2, {}) == text);
+    CHECK(thumbnailOf(text).empty());
+    PartDocument back;
+    CHECK(back.fromText(t2));
+    CHECK(back.recompute());
+    CHECK(std::abs(volume(back.body()) - 1000.0) < 0.5);
+    // Windows-Zeilenenden
+    std::string crlf = "# FormWerk-Bauteil\r\n# vorschau = " + base64Encode(png1) + "\r\nformat = 1\r\n";
+    CHECK(thumbnailOf(crlf) == png1);
+}
+
 int main()
 {
     testParameters();
@@ -3090,6 +3125,7 @@ int main()
     testGears();
     testBoltConnection();
     testPrintJobs();
+    testThumbnail();
     testAutoOrient();
     testPlacement();
     testSplit();

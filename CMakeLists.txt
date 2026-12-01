@@ -47,6 +47,7 @@ add_library(formwerk_core STATIC
   src/core/ModifyFeatures.cpp
   src/core/Fit.cpp
   src/core/Drawing.cpp
+  src/core/Thumbnail.cpp
   src/core/Assembly.cpp
   src/core/StandardParts.cpp
   src/core/Zip.cpp
@@ -119,6 +120,16 @@ if(FORMWERK_BUILD_APP)
     target_sources(formwerk PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/formwerk.rc)
   endif()
   target_link_libraries(formwerk PRIVATE formwerk_slicer Qt6::Widgets Qt6::Concurrent Qt6::Network TKService TKV3d TKOpenGl)
+
+  if(WIN32)
+    # Explorer-Miniaturansicht fuer .fwpart/.fwasm (ohne Qt und OpenCascade)
+    add_library(formwerk_thumbs SHARED
+      src/shell/ThumbnailProvider.cpp
+      src/shell/formwerk_thumbs.def
+      src/core/Thumbnail.cpp)
+    target_include_directories(formwerk_thumbs PRIVATE src)
+    target_link_libraries(formwerk_thumbs PRIVATE shlwapi windowscodecs ole32)
+  endif()
 endif()
 
 # --- Tests -----------------------------------------------------------------------

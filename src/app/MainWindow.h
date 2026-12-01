@@ -55,6 +55,7 @@ private:
     void loadDemoPart();
     QWidget* buildHomePage();
     void refreshHomePage();
+    static QIcon fileThumbnail(const QString& path);
     void showHome();
     void showModel();
     void syncDocTabs(bool home);
