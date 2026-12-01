@@ -4,6 +4,7 @@
 #include "app/Dialogs.h"
 #include "app/OcctView.h"
 #include "core/Thumbnail.h"
+#include "app/Updater.h"
 #include "app/PropertyPanel.h"
 #include "app/MarkingMenu.h"
 #include "app/SketchCanvas.h"
@@ -394,6 +395,10 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent)
 
     setupAutoSave();
     QTimer::singleShot(400, this, [this] { checkRecovery(false); });
+
+    m_updater = new Updater(this);
+    m_updater->closeWindow = [this] { return close(); };
+    m_updater->checkOnStartup();
 }
 
 QWidget* MainWindow::buildHomePage()
@@ -3483,6 +3488,13 @@ void MainWindow::buildFileMenu()
     QAction* aDrawPdf = exportMenu->addAction(makeIcon(Icon::Drawing), "Zeichnung (PDF) …", this, [this] { cmdDrawing(); });
     menu->addSeparator();
     auto* aClose = add(makeIcon(Icon::Close), QString::fromUtf8("Schließen"), QKeySequence("Ctrl+W"), [this] { cmdCloseDoc(); });
+    menu->addSeparator();
+    add(QIcon(), "Nach Updates suchen …", {}, [this] { m_updater->checkNow(); });
+    add(QIcon(), "Über FormWerk …", {}, [this] {
+        QMessageBox::about(this, "Über FormWerk",
+            QString::fromUtf8("<b>FormWerk %1</b><br>CAD und Slicer für den Ender 3 V2.<br><br>"
+                              "Mit Qt %2 und Open CASCADE.").arg(Updater::currentVersion(), QString::fromLatin1(qVersion())));
+    });
     add(QIcon(), "Beenden", QKeySequence("Ctrl+Q"), [this] { close(); });
     fileButton->setMenu(menu);
     updateRecentMenu();

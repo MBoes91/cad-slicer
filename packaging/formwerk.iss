@@ -67,3 +67,5 @@ Root: HKA; Subkey: "Software\Classes\.fwasm\ShellEx\{{e357fccd-a995-4576-b01f-23
 
 [Run]
 Filename: "{app}\formwerk.exe"; Description: "FormWerk jetzt starten"; Flags: nowait postinstall skipifsilent
+; Nach einem Update aus FormWerk heraus (stilles Setup) das Programm wieder starten
+Filename: "{app}\formwerk.exe"; Flags: nowait runasoriginaluser; Check: WizardSilent

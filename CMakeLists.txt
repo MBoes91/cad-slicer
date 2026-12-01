@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(FormWerk VERSION 0.1.0 LANGUAGES CXX)
+project(FormWerk VERSION 0.2.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -48,6 +48,7 @@ add_library(formwerk_core STATIC
   src/core/Fit.cpp
   src/core/Drawing.cpp
   src/core/Thumbnail.cpp
+  src/core/Version.cpp
   src/core/Assembly.cpp
   src/core/StandardParts.cpp
   src/core/Zip.cpp
@@ -113,12 +114,14 @@ if(FORMWERK_BUILD_APP)
     src/app/PartLibrary.cpp
     src/app/SketchCanvas.cpp
     src/app/PropertyPanel.cpp
-    src/app/MarkingMenu.cpp)
+    src/app/MarkingMenu.cpp
+    src/app/Updater.cpp)
   if(WIN32)
     # Programmsymbol und Versionsangaben
     configure_file(packaging/formwerk.rc.in ${CMAKE_CURRENT_BINARY_DIR}/formwerk.rc @ONLY)
     target_sources(formwerk PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/formwerk.rc)
   endif()
+  target_compile_definitions(formwerk PRIVATE FORMWERK_VERSION="${PROJECT_VERSION}" FORMWERK_REPO="MBoes91/cad-slicer")
   target_link_libraries(formwerk PRIVATE formwerk_slicer Qt6::Widgets Qt6::Concurrent Qt6::Network TKService TKV3d TKOpenGl)
 
   if(WIN32)

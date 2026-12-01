@@ -41,6 +41,7 @@ class QDockWidget;
 class PropertyPanel;
 class QButtonGroup;
 
+class Updater;
 class MainWindow : public QMainWindow {
     Q_OBJECT
 public:
@@ -231,6 +232,7 @@ private:
     std::vector<QAction*> m_docActions; // nur mit offenem Dokument
     QWidget* m_modelPage = nullptr;
     QWidget* m_homePage = nullptr;
+    Updater* m_updater = nullptr;
     QListWidget* m_recentList = nullptr;
     QTabBar* m_docTabs = nullptr;
     bool m_syncingTabs = false;

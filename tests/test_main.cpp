@@ -39,6 +39,7 @@
 #include "core/Gears.h"
 #include "core/BoltConnection.h"
 #include "core/Thumbnail.h"
+#include "core/Version.h"
 #include "slicer/PrintJobs.h"
 #include <BRepMesh_IncrementalMesh.hxx>
 #include <BRepAlgoAPI_Common.hxx>
@@ -3072,6 +3073,12 @@ static void testThumbnail()
     // Windows-Zeilenenden
     std::string crlf = "# FormWerk-Bauteil\r\n# vorschau = " + base64Encode(png1) + "\r\nformat = 1\r\n";
     CHECK(thumbnailOf(crlf) == png1);
+
+    CHECK(compareVersions("0.2.0", "0.1.0") > 0);
+    CHECK(compareVersions("v0.10.0", "0.9.9") > 0);
+    CHECK(compareVersions("0.2", "0.2.0") == 0);
+    CHECK(compareVersions("0.2.0-beta", "0.2.0") == 0);
+    CHECK(compareVersions("1.0.0", "1.0.1") < 0);
 }
 
 int main()
