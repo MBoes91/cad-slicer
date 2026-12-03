@@ -845,6 +845,32 @@ void paint(Icon kind, QPainter& p)
         }
         break;
     }
+    case Icon::Fem: {
+        // Kragbalken an einer Wand, Spannungsfarben von rot (Einspannung) nach blau, Kraftpfeil
+        p.setPen(QPen(kInk, kPen));
+        p.setBrush(QColor(150, 156, 168));
+        p.drawRect(QRectF(4, 10, 8, 46));
+        for (int i = 0; i < 4; ++i) p.drawLine(QPointF(4, 16 + i * 11), QPointF(0, 21 + i * 11));
+        QLinearGradient g(QPointF(12, 0), QPointF(56, 0));
+        g.setColorAt(0, QColor(230, 40, 30));
+        g.setColorAt(0.35, QColor(250, 215, 30));
+        g.setColorAt(0.65, QColor(50, 200, 70));
+        g.setColorAt(1, QColor(30, 70, 220));
+        p.setBrush(g);
+        QPainterPath beam;
+        beam.moveTo(12, 26);
+        beam.quadTo(36, 27, 56, 34);
+        beam.lineTo(56, 42);
+        beam.quadTo(36, 37, 12, 38);
+        beam.closeSubpath();
+        p.drawPath(beam);
+        p.setPen(QPen(QColor(200, 30, 20), 3, Qt::SolidLine, Qt::RoundCap));
+        p.drawLine(QPointF(52, 8), QPointF(52, 26));
+        p.setBrush(QColor(200, 30, 20));
+        p.setPen(Qt::NoPen);
+        p.drawPolygon(QPolygonF({QPointF(46, 22), QPointF(58, 22), QPointF(52, 32)}));
+        break;
+    }
     case Icon::Render: {
         // Glaenzende Kugel mit Glanzpunkt und weichem Schatten, Licht oben links
         QRadialGradient sh(QPointF(36, 54), 22);

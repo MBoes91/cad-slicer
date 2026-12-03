@@ -57,6 +57,7 @@ private:
     QWidget* buildHomePage();
     void refreshHomePage();
     void cmdRender();
+    void cmdFem();
     static QIcon fileThumbnail(const QString& path);
     void showHome();
     void showModel();

@@ -40,6 +40,8 @@
 #include "core/BoltConnection.h"
 #include "core/Thumbnail.h"
 #include "core/Version.h"
+#include "core/Fem.h"
+#include <BRepPrimAPI_MakeBox.hxx>
 #include "slicer/PrintJobs.h"
 #include <BRepMesh_IncrementalMesh.hxx>
 #include <BRepAlgoAPI_Common.hxx>
@@ -3081,6 +3083,58 @@ static void testThumbnail()
     CHECK(compareVersions("1.0.0", "1.0.1") < 0);
 }
 
+static void testFem()
+{
+    using namespace fw;
+    // Einheitssteifigkeit: symmetrisch, Starrkoerperverschiebung erzeugt keine Kraft
+    const std::vector<double> KE = femUnitStiffness(0.3);
+    double asym = 0, rigid = 0;
+    for (int i = 0; i < 24; ++i) {
+        double s = 0;
+        for (int j = 0; j < 24; ++j) {
+            asym = std::max(asym, std::abs(KE[i * 24 + j] - KE[j * 24 + i]));
+            if (j % 3 == 0) s += KE[i * 24 + j];
+        }
+        rigid = std::max(rigid, std::abs(s));
+    }
+    CHECK(asym < 1e-9);
+    CHECK(rigid < 1e-9);
+
+    // Kragbalken 100 x 10 x 10 mm, links eingespannt, rechts 10 N nach unten
+    const TopoDS_Shape beam = BRepPrimAPI_MakeBox(100, 10, 10).Shape();
+    TopoDS_Face left, right;
+    for (TopExp_Explorer ex(beam, TopAbs_FACE); ex.More(); ex.Next()) {
+        const TopoDS_Face f = TopoDS::Face(ex.Current());
+        GProp_GProps g;
+        BRepGProp::SurfaceProperties(f, g);
+        if (std::abs(g.CentreOfMass().X()) < 1e-6) left = f;
+        if (std::abs(g.CentreOfMass().X() - 100) < 1e-6) right = f;
+    }
+    FemSetup s;
+    s.body = beam;
+    s.fixed = {left};
+    s.loads = {FemLoad{{right}, gp_Vec(0, 0, -10)}};
+    s.material = femMaterials()[0]; // PLA, E = 3500
+    s.resolution = 50;
+    const FemResult r = solveFem(s);
+    CHECK(r.ok);
+    // Biegelinie: w = F L^3 / (3 E I), I = b h^3 / 12; Schub erhoeht leicht
+    const double I = 10.0 * 1000.0 / 12.0;
+    const double w = 10.0 * 1e6 / (3 * 3500.0 * I);
+    std::printf("FEM Kragbalken: %d Elemente, %d Iterationen, Durchbiegung %.4f mm (Theorie %.4f), Spannung %.2f MPa (Theorie %.2f)\n",
+                r.elements, r.iterations, r.maxDisplacement, w, r.maxStress, 10.0 * 100 * 5 / I);
+    CHECK(r.maxDisplacement > 0.9 * w && r.maxDisplacement < 1.15 * w);
+    // Biegespannung an der Einspannung M c / I = 6 MPa (die Querdehnungsbehinderung dort erhoeht etwas)
+    CHECK(r.maxStress > 5.4 && r.maxStress < 7.2);
+    CHECK(std::abs(r.mass - 12.4) < 0.1); // 10 cm3 PLA
+    CHECK(r.displacementAt(gp_Pnt(100, 5, 5)).Z() < -0.9 * w);
+    CHECK(r.stressAt(gp_Pnt(50, 5, 10)) > 2.6 && r.stressAt(gp_Pnt(50, 5, 10)) < 3.4); // 3 MPa in der Mitte oben
+
+    FemSetup none = s;
+    none.fixed.clear();
+    CHECK(!solveFem(none).ok);
+}
+
 int main()
 {
     testParameters();
@@ -3133,6 +3187,7 @@ int main()
     testBoltConnection();
     testPrintJobs();
     testThumbnail();
+    testFem();
     testAutoOrient();
     testPlacement();
     testSplit();

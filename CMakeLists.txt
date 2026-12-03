@@ -49,6 +49,7 @@ add_library(formwerk_core STATIC
   src/core/Drawing.cpp
   src/core/Thumbnail.cpp
   src/core/Version.cpp
+  src/core/Fem.cpp
   src/core/Assembly.cpp
   src/core/StandardParts.cpp
   src/core/Zip.cpp
@@ -116,7 +117,8 @@ if(FORMWERK_BUILD_APP)
     src/app/PropertyPanel.cpp
     src/app/MarkingMenu.cpp
     src/app/Updater.cpp
-    src/app/RenderDialog.cpp)
+    src/app/RenderDialog.cpp
+    src/app/FemDialog.cpp)
   if(WIN32)
     # Programmsymbol und Versionsangaben
     configure_file(packaging/formwerk.rc.in ${CMAKE_CURRENT_BINARY_DIR}/formwerk.rc @ONLY)

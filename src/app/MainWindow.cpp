@@ -6,6 +6,7 @@
 #include "core/Thumbnail.h"
 #include "app/Updater.h"
 #include "app/RenderDialog.h"
+#include "app/FemDialog.h"
 #include "app/PropertyPanel.h"
 #include "app/MarkingMenu.h"
 #include "app/SketchCanvas.h"
@@ -3419,7 +3420,11 @@ void MainWindow::buildRibbon()
     m_ribbon->addTab(makeRibbonPage({makePanel("Skizze", {aSketch}), makePanel("Erstellen", {aSheetFace, aFlange}),
                                      makePanel("Abwicklung", {aFlat})}), "Blech");
     m_ribbon->addTab(makeRibbonPage({makePanel("Befestigen", {aBolt}), makePanel(QString::fromUtf8("Kraftübertragung"), {aGear}), makePanel("Federn", {aSpring})}), "Konstruktion");
-    m_ribbon->addTab(makeRibbonPage({makePanel("Messen", {aMeasureTool}), makePanel("Eigenschaften", {aMeasure}), makePanel("3D-Druck", {aPrintCheck, aCalibrate})}), QString::fromUtf8("Prüfen"));
+    auto* aFem = act("Belastung\n(FEM)", Icon::Fem, {}, [this] { cmdFem(); });
+    aFem->setToolTip(QString::fromUtf8("Festigkeitsanalyse: Flächen festhalten und belasten, Spannungen und Verformung berechnen, Sicherheitsfaktor"));
+    m_docActions.push_back(aFem);
+    m_ribbon->addTab(makeRibbonPage({makePanel("Messen", {aMeasureTool}), makePanel("Eigenschaften", {aMeasure}),
+                                     makePanel("Simulation", {aFem}), makePanel("3D-Druck", {aPrintCheck, aCalibrate})}), QString::fromUtf8("Prüfen"));
     auto* aImportRibbon = act("Importieren", Icon::OpenDoc, {}, [this] { cmdImport(); });
     aImportRibbon->setToolTip(QString::fromUtf8("STEP- oder STL-Datei als Körper einfügen"));
     m_modelActions.push_back(aImportRibbon);
@@ -8515,5 +8520,17 @@ void MainWindow::cmdRender()
     QSettings s;
     const QColor color(s.value("rendern/farbe", "#e8772e").toString());
     RenderDialog dlg(m_doc.body(), color, m_view->view()->Camera(), this);
+    dlg.exec();
+}
+
+// --- Festigkeitsanalyse ----------------------------------------------------------------
+
+void MainWindow::cmdFem()
+{
+    if (m_doc.body().IsNull()) {
+        QMessageBox::information(this, "Belastungsanalyse", QString::fromUtf8("Es gibt noch keinen Körper zum Berechnen."));
+        return;
+    }
+    FemDialog dlg(m_doc.body(), QString::fromStdString(m_doc.material()), this);
     dlg.exec();
 }
