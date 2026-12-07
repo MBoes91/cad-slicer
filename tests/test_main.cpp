@@ -17,6 +17,7 @@
 #include "core/RibDraft.h"
 #include "core/Measure.h"
 #include "core/PrintCheck.h"
+#include "core/ModifyFeatures.h"
 #include <BRepPrimAPI_MakeCylinder.hxx>
 #include <BRepPrimAPI_MakeCone.hxx>
 #include <BRepPrimAPI_MakeSphere.hxx>
@@ -57,6 +58,7 @@
 
 #include <gp_Lin.hxx>
 #include <cmath>
+#include <functional>
 #include <filesystem>
 #include <fstream>
 #include <cstdio>
@@ -1312,6 +1314,89 @@ static void testRevolve()
     doc.addFeature(std::make_shared<fw::RevolveFeature>("Drehung1", sk, fw::RevolveAxis::SketchY));
     CHECK(doc.recompute());
     CHECK(std::abs(volume(doc.body()) - M_PI * 100 * 20) < 5.0);
+}
+
+// Viele kleine Drehungen (Profil an, auf und ueber der Achse, Kreis, Halbkreis, Kegel,
+// Spritztuelle mit 1,5 mm Wand) durch die ganze Kette: Neuberechnung, Pruefung, Netz,
+// Slicer, Druckpruefung, Speichern/Laden. Fehler duerfen kommen, Abstuerze nicht.
+static void testRevolveCases()
+{
+    using Build = std::function<void(fw::SketchGeometry&)>;
+    auto poly = [](std::vector<std::pair<double, double>> pts) {
+        return [pts](fw::SketchGeometry& g) {
+            std::vector<int> ids;
+            for (auto& p : pts) ids.push_back(g.addPoint(p.first, p.second));
+            for (size_t i = 0; i < ids.size(); ++i) g.addLine(ids[i], ids[(i + 1) % ids.size()]);
+        };
+    };
+    auto circle = [](double cx, double cy, double r) {
+        return [=](fw::SketchGeometry& g) { g.addCircle(g.addPoint(cx, cy), r); };
+    };
+    auto halfCircle = [](fw::SketchGeometry& g) {
+        const int c = g.addPoint(0, 0), a = g.addPoint(0, 5), e = g.addPoint(0, -5);
+        g.addArc(c, e, a);
+        g.addLine(a, e);
+    };
+    const double w = 1.5 / std::cos(std::atan(4.5 / 20)); // waagrechte Breite einer 1,5-mm-Wand
+    const std::vector<std::pair<const char*, Build>> cases = {
+        {"Rechteck an Achse", poly({{0, 0}, {5, 0}, {5, 10}, {0, 10}})},
+        {"Rechteck abseits", poly({{2, 0}, {5, 0}, {5, 5}, {2, 5}})},
+        {"Rechteck ueber Achse", poly({{-2, 0}, {3, 0}, {3, 5}, {-2, 5}})},
+        {"Kreis auf Achse", circle(0, 5, 3)},
+        {"Kreis abseits", circle(5, 5, 2)},
+        {"Kreis beruehrt Achse", circle(2, 5, 2)},
+        {"Halbkreis an Achse", halfCircle},
+        {"Kegel", poly({{0, 0}, {3, 0}, {0, 5}})},
+        {"Kegel Spitze unten", poly({{0, 0}, {3, 5}, {0, 5}})},
+        {"Winzig", poly({{0, 0}, {0.2, 0}, {0.2, 0.2}, {0, 0.2}})},
+        {"Tuelle", poly({{8, 0}, {9.5, 0}, {14, 20}, {12.5, 20}})},
+        {"Tuelle Wand senkrecht", poly({{8, 0}, {8 + w, 0}, {12.5 + w, 20}, {12.5, 20}})},
+        {"Tuelle umgekehrt", poly({{12.5, 0}, {14, 0}, {9.5, 20}, {8, 20}})},
+        {"Kegelstumpf voll", poly({{0, 0}, {12.5, 0}, {8, 20}, {0, 20}})},
+    };
+    fw::PrinterProfile pp;
+    for (const auto& c : cases)
+        for (auto axis : {fw::RevolveAxis::SketchY, fw::RevolveAxis::SketchX})
+            for (double angle : {360.0, 180.0, 90.0}) {
+                std::printf("Drehung: %s, %s-Achse, %g Grad\n", c.first, axis == fw::RevolveAxis::SketchY ? "Y" : "X", angle);
+                std::fflush(stdout);
+                fw::PartDocument doc;
+                auto sk = std::make_shared<fw::Sketch>("Skizze1", fw::SketchPlane::XY);
+                c.second(sk->geometry());
+                doc.addFeature(sk);
+                doc.addFeature(std::make_shared<fw::RevolveFeature>("Drehung1", sk, axis, angle));
+                if (!doc.recompute() || doc.body().IsNull()) continue; // Fehlermeldung ist in Ordnung
+                const TopoDS_Shape b = doc.body();
+                CHECK(BRepCheck_Analyzer(b).IsValid());
+                CHECK(volume(b) > 0);
+                BRepMesh_IncrementalMesh(b, 0.001, true, 0.5, true); // wie die Anzeige (relativ)
+                fw::measureOne(b);
+                fw::checkPrintability(b, fw::PrintCheckOptions());
+                fw::slice(b, pp);
+                fw::PartDocument copy;
+                CHECK(copy.fromText(doc.toText()));
+                CHECK(copy.recompute());
+            }
+
+    // Kegelstumpf mit Wandung 1,5 mm, Boden und/oder Deckel offen
+    for (int open = 0; open < 4; ++open) {
+        std::printf("Drehung + Wandung, offen %d\n", open);
+        std::fflush(stdout);
+        fw::PartDocument doc;
+        auto sk = std::make_shared<fw::Sketch>("Skizze1", fw::SketchPlane::XY);
+        poly({{0, 0}, {12.5, 0}, {8, 20}, {0, 20}})(sk->geometry());
+        doc.addFeature(sk);
+        doc.addFeature(std::make_shared<fw::RevolveFeature>("Drehung1", sk, fw::RevolveAxis::SketchY, 360.0));
+        auto sh = std::make_shared<fw::ShellFeature>("Wandung1", 1.5);
+        if (open & 1) sh->faces.push_back(gp_Pnt(1, 0, 1));
+        if (open & 2) sh->faces.push_back(gp_Pnt(1, 20, 1));
+        doc.addFeature(sh);
+        CHECK(doc.recompute());
+        if (!doc.body().IsNull()) {
+            BRepMesh_IncrementalMesh(doc.body(), 0.001, true, 0.5, true);
+            fw::slice(doc.body(), pp);
+        }
+    }
 }
 
 static void testSlice()
@@ -3195,6 +3280,7 @@ int main()
     testTangentArc();
     testExtrudeWithHole();
     testRevolve();
+    testRevolveCases();
     testSlice();
     if (g_failed) { std::printf("%d Pruefung(en) fehlgeschlagen\n", g_failed); return 1; }
     std::printf("Alle Tests bestanden\n");
