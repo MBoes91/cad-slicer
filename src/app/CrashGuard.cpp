@@ -7,7 +7,6 @@
 #include <QTimer>
 
 #include <Standard_Failure.hxx>
-#include <Standard_Type.hxx>
 
 #include <cstdio>
 #include <cstdlib>
@@ -113,8 +112,7 @@ std::string describeCurrentException()
     try {
         throw;
     } catch (const Standard_Failure& e) {
-        std::string s = "OpenCascade ";
-        s += e.DynamicType().IsNull() ? "Standard_Failure" : e.DynamicType()->Name();
+        std::string s = std::string("OpenCascade ") + typeid(e).name(); // z. B. StdFail_NotDone
         if (e.GetMessageString() && *e.GetMessageString()) s += std::string(": ") + e.GetMessageString();
         return s;
     } catch (const std::exception& e) {
