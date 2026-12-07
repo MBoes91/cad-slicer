@@ -1,3 +1,4 @@
+#include "app/CrashGuard.h"
 #include "app/MainWindow.h"
 
 #include <QApplication>
@@ -45,9 +46,10 @@ int main(int argc, char** argv)
     // Die OpenCascade-Ansicht braucht unter Linux ein X11-Fenster (auch unter Wayland via XWayland)
     if (!std::getenv("QT_QPA_PLATFORM")) qputenv("QT_QPA_PLATFORM", "xcb");
 #endif
-    QApplication app(argc, argv);
+    GuardedApplication app(argc, argv);
     QApplication::setApplicationName("FormWerk");
     QApplication::setOrganizationName("FormWerk");
+    crashguard::install();
     QApplication::setStyle(QStyleFactory::create("Fusion"));
     static GermanStandardTexts german;
     QApplication::installTranslator(&german);

@@ -1632,8 +1632,8 @@ void SketchCanvas::addQuad(const std::array<QPointF, 4>& c, int a, int b, int ce
 {
     std::array<int, 4> p{};
     for (int i = 0; i < 4; ++i) {
-        if (i == 0 && a > 0) p[0] = a;
-        else if (i == 1 && b > 0) p[1] = b;
+        if (i == 0 && a >= 0) p[0] = a;
+        else if (i == 1 && b >= 0) p[1] = b;
         else p[static_cast<size_t>(i)] = m_geo.addPoint(c[static_cast<size_t>(i)].x(), c[static_cast<size_t>(i)].y());
     }
     std::array<int, 4> l{};
@@ -1649,7 +1649,7 @@ void SketchCanvas::addQuad(const std::array<QPointF, 4>& c, int a, int b, int ce
         add({ConType::Parallel, l[1], l[3]});
         addAutoHV(l[0]);
     }
-    if (center > 0) {
+    if (center >= 0) {
         // Konstruktionsdiagonale mit dem Mittelpunkt in ihrer Mitte (wie in Inventor)
         const int d = m_geo.addLine(p[0], p[2], true);
         add({ConType::Midpoint, center, d});

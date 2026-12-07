@@ -101,6 +101,7 @@ if(FORMWERK_BUILD_APP)
   set(CMAKE_AUTOMOC ON)
   add_executable(formwerk WIN32
     src/app/main.cpp
+    src/app/CrashGuard.cpp
     src/app/MainWindow.cpp
     src/app/Icons.cpp
     src/app/OcctView.cpp
